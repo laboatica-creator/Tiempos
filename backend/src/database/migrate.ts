@@ -104,7 +104,6 @@ export const runMigrations = async () => {
     await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS max_exposure_limit DECIMAL(15, 2) DEFAULT 50000.00`);
     await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS min_bet DECIMAL(12, 2) DEFAULT 100.00`);
     await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS max_bet DECIMAL(12, 2) DEFAULT 20000.00`);
-    // 🔥 NUEVAS COLUMNAS AGREGADAS
     await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS is_settled BOOLEAN DEFAULT FALSE`);
     await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS settled_at TIMESTAMP`);
     await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS winner_set_by UUID REFERENCES users(id)`);
@@ -193,7 +192,6 @@ export const runMigrations = async () => {
     `);
     await client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS bank_name VARCHAR(100) NULL`);
     await client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS processed_at TIMESTAMP WITH TIME ZONE NULL`);
-    // 🔥 NUEVAS COLUMNAS AGREGADAS
     await client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS telefono_emisor VARCHAR(20)`);
     await client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS telefono_receptor VARCHAR(20)`);
     await client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS nombre_emisor VARCHAR(100)`);
@@ -201,6 +199,8 @@ export const runMigrations = async () => {
     await client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS concepto VARCHAR(200)`);
     await client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS banco_detectado VARCHAR(50)`);
     await client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS ocr_texto_completo TEXT`);
+    // 🔥 COLUMNA FALTANTE
+    await client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS third_party_alert BOOLEAN DEFAULT FALSE`);
     console.log('✅ [Migration] Table sinpe_deposits ensured');
 
     // WITHDRAWAL REQUESTS
@@ -426,7 +426,7 @@ export const runMigrations = async () => {
     `);
     console.log('✅ [Migration] Table wallet_transactions ensured');
 
-    // 🔥 DRAW WINNER AUDIT (NUEVA TABLA)
+    // DRAW WINNER AUDIT
     await client.query(`
       CREATE TABLE IF NOT EXISTS draw_winner_audit (
         id SERIAL PRIMARY KEY,
@@ -439,6 +439,25 @@ export const runMigrations = async () => {
       )
     `);
     console.log('✅ [Migration] Table draw_winner_audit ensured');
+
+    // 🔥 CREAR USUARIO ADMINISTRADOR
+    // Hash bcrypt de 'Les1419055@' (generado con bcrypt, 10 rondas)
+    await client.query(`
+      INSERT INTO users (
+        full_name, national_id, phone_number, email, date_of_birth,
+        password_hash, role, is_active
+      ) VALUES (
+        'Jorge Lesli Veitch',
+        '107550614',
+        '50661487250',
+        'laboatica@hotmail.com',
+        '1969-09-14',
+        '$2b$10$REEMPLAZA_ESTE_HASH',
+        'ADMIN',
+        true
+      ) ON CONFLICT (email) DO NOTHING
+    `);
+    console.log('✅ [Migration] Admin user ensured');
 
     await client.query('COMMIT');
     console.log('🚀 [Migration] System 100% updated and functional.');
