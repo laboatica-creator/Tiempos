@@ -439,11 +439,11 @@ export const runMigrations = async () => {
     `);
     console.log('✅ [Migration] Table draw_winner_audit ensured');
 
-    // 🔥 CREAR/ACTUALIZAR USUARIO ADMINISTRADOR
+    // 🔥 CREAR/ACTUALIZAR USUARIO ADMINISTRADOR CON PERMISOS
     await client.query(`
       INSERT INTO users (
         full_name, national_id, phone_number, email, date_of_birth,
-        password_hash, role, is_active
+        password_hash, role, is_active, permissions
       ) VALUES (
         'Jorge Lesli Veitch',
         '107550614',
@@ -452,14 +452,16 @@ export const runMigrations = async () => {
         '1969-09-14',
         '$2b$10$.WNR8tUtsbtiL5THQREkHOyKde6MEixAowCwaNlVADnSmLPPqifPm',
         'ADMIN',
-        true
+        true,
+        '["recharges","withdrawals","users","draws","reports","promotions","announcements","settings","sellers","bets"]'::jsonb
       )
       ON CONFLICT (email) DO UPDATE SET
         password_hash = EXCLUDED.password_hash,
         role = 'ADMIN',
-        is_active = true
+        is_active = true,
+        permissions = EXCLUDED.permissions
     `);
-    console.log('✅ [Migration] Admin user ensured (password updated)');
+    console.log('✅ [Migration] Admin user ensured (password + permissions updated)');
 
     await client.query('COMMIT');
     console.log('🚀 [Migration] System 100% updated and functional.');
