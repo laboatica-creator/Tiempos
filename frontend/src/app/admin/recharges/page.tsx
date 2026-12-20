@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { api } from '../../../lib/api';
 import PrintButton from '../../../components/PrintButton';
@@ -30,7 +30,10 @@ export default function AdminRechargesPage() {
   const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
   const [refreshCount, setRefreshCount] = useState(0);
 
-  // 🔥 Función fetchRecharges memoizada con useCallback
+  // 🔥 Ref para evitar dependencias en useEffect
+  const refreshCountRef = useRef(0);
+
+  // 🔥 Función fetchRecharges SIN dependencias (usa ref para el contador)
   const fetchRecharges = useCallback(async () => {
     try {
       const token = sessionStorage.getItem('token');
@@ -39,7 +42,9 @@ export default function AdminRechargesPage() {
         return;
       }
       
-      console.log(`🔄 Refresco #${refreshCount + 1} - ${new Date().toLocaleTimeString()}`);
+      refreshCountRef.current += 1;
+      console.log(`🔄 Refresco #${refreshCountRef.current} - ${new Date().toLocaleTimeString()}`);
+      
       const data = await api.get('/wallet/pending', token);
       console.log('📦 Datos recibidos:', Array.isArray(data) ? `${data.length} registros` : data);
       
@@ -58,7 +63,7 @@ export default function AdminRechargesPage() {
     } finally {
       setLoading(false);
     }
-  }, [refreshCount]);
+  }, []); // 🔥 SIN dependencias — la función es estable
 
   useEffect(() => {
     setIsMounted(true);
@@ -66,18 +71,17 @@ export default function AdminRechargesPage() {
     // Carga inicial
     fetchRecharges();
     
-    // 🔥 Auto-refresco cada 60 segundos (más robusto)
+    // 🔥 Auto-refresco cada 60 segundos
     const interval = setInterval(() => {
-      // Verificar si la pestaña está visible
       if (document.visibilityState === 'visible') {
         console.log('⏰ Auto-refresco programado (60s) - pestaña visible');
         fetchRecharges();
       } else {
         console.log('⏸️ Auto-refresco omitido - pestaña no visible');
       }
-    }, 60000); // 60 segundos
+    }, 60000);
     
-    // 🔥 Refresco adicional cuando la pestaña se vuelve visible
+    // Refresco cuando la pestaña se vuelve visible
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         console.log('👁️ Pestaña visible nuevamente - refrescando...');
@@ -91,7 +95,7 @@ export default function AdminRechargesPage() {
       clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [fetchRecharges]);
+  }, [fetchRecharges]); // 🔥 fetchRecharges es estable (useCallback con []), así que este effect solo corre UNA vez
 
   const handleApprove = async (r: Recharge) => {
     let mensaje = `¿Desea aprobar la recarga de ₡${Number(r.amount).toLocaleString()} para ${r.user_name}?`;
@@ -190,7 +194,6 @@ export default function AdminRechargesPage() {
                 ? 'border-red-500/50 shadow-red-500/20 shadow-lg' 
                 : 'border-white/5'
             }`}>
-              {/* Alerta de tercero destacada */}
               {r.third_party_alert && (
                 <div className="mb-4 bg-red-500/20 border border-red-500/50 rounded-xl p-3 flex items-center gap-3">
                   <span className="text-2xl">⚠️</span>
@@ -202,20 +205,17 @@ export default function AdminRechargesPage() {
               )}
 
               <div className="grid grid-cols-1 md:grid-cols-5 gap-4 items-center">
-                {/* Información del jugador */}
                 <div className="md:col-span-2">
                   <p className="text-white font-black text-base md:text-lg uppercase">{r.user_name}</p>
                   <p className="text-emerald-400 text-[10px] md:text-xs font-mono">{r.email}</p>
                   <p className="text-gray-500 text-[10px] font-mono mt-1">Tel: {r.phone_number}</p>
                 </div>
 
-                {/* Monto */}
                 <div>
                   <p className="text-gray-400 text-[9px] uppercase font-black">Monto</p>
                   <p className="text-white text-xl md:text-2xl font-black">₡{Number(r.amount).toLocaleString()}</p>
                 </div>
 
-                {/* Referencia + Datos del comprobante */}
                 <div>
                   <p className="text-gray-400 text-[9px] uppercase font-black">Referencia</p>
                   <p className="text-white text-xs md:text-sm font-mono">{r.reference_number}</p>
@@ -231,17 +231,15 @@ export default function AdminRechargesPage() {
                   )}
                 </div>
 
-                {/* Fecha */}
                 <div>
                   <p className="text-gray-400 text-[9px] uppercase font-black">Fecha</p>
                   <p className="text-gray-500 text-[10px] font-bold">{new Date(r.created_at).toLocaleString()}</p>
                 </div>
 
-                {/* Botones */}
                 <div className="flex gap-2 flex-wrap">
                   {r.ocr_texto_completo && (
                     <button
-                      onClick={() => setShowOcrText(r.ocr_texto_completo)}
+                      onClick={() => setShowOcrText(r.ocr_texto_completo || null)}
                       className="py-2 px-3 bg-blue-500/20 border border-blue-500/30 text-blue-400 rounded-xl text-[10px] font-black hover:bg-blue-500/30 transition-all"
                     >
                       📄 Ver texto OCR
@@ -273,7 +271,6 @@ export default function AdminRechargesPage() {
         </div>
       )}
 
-      {/* Modal para ver el texto OCR */}
       {showOcrText && (
         <div 
           className="fixed inset-0 bg-black/90 flex items-center justify-center z-50 p-4"
