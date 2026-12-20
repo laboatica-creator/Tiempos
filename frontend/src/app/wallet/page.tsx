@@ -6,10 +6,18 @@ import { useComprobanteOCR, DatosComprobante } from '../../components/Comprobant
 
 type TabType = 'recharge' | 'withdraw' | 'history';
 
+interface SinpeOption {
+    number: string;
+    bank: string;
+    owner: string;
+}
+
 export default function WalletPage() {
     const [balance, setBalance] = useState({ balance: 0, bonus_balance: 0 });
     const [transactions, setTransactions] = useState<any[]>([]);
     const [publicMethods, setPublicMethods] = useState<any[]>([]);
+    const [sinpeNumbers, setSinpeNumbers] = useState<SinpeOption[]>([]);
+    const [selectedSinpeIndex, setSelectedSinpeIndex] = useState<string>('');
     const [activeTab, setActiveTab] = useState<TabType>('recharge');
     const [sinpeReference, setSinpeReference] = useState('');
     const [sinpeAmount, setSinpeAmount] = useState('');
@@ -35,6 +43,7 @@ export default function WalletPage() {
         setIsMounted(true);
         fetchWalletData();
         fetchUserData();
+        fetchSinpeNumbers();
     }, []);
 
     useEffect(() => {
@@ -62,6 +71,19 @@ export default function WalletPage() {
             console.error('Error fetching wallet data:', error);
         } finally {
             setLoading(false);
+        }
+    };
+
+    // 🔥 Carga los números SINPE configurados por el admin (endpoint público)
+    const fetchSinpeNumbers = async () => {
+        try {
+            const res = await fetch('https://tiempos-backend.onrender.com/api/user/payment-methods/public');
+            const data = await res.json();
+            if (data && Array.isArray(data.sinpe_numbers)) {
+                setSinpeNumbers(data.sinpe_numbers);
+            }
+        } catch (err) {
+            console.error('Error fetching sinpe numbers:', err);
         }
     };
 
@@ -131,18 +153,25 @@ export default function WalletPage() {
             alert('El monto mínimo de recarga es ₡1,000');
             return;
         }
+
+        if (sinpeNumbers.length > 0 && selectedSinpeIndex === '') {
+            alert('Por favor selecciona a cuál número SINPE enviaste la transferencia.');
+            return;
+        }
+        
+        const chosen: SinpeOption | null = selectedSinpeIndex !== '' ? sinpeNumbers[Number(selectedSinpeIndex)] : null;
         
         try {
             const res = await api.post('/wallet/recharge', {
                 amount: Number(sinpeAmount),
                 reference_number: sinpeReference,
-                bank_name: selectedSinpeBank,
+                bank_name: selectedSinpeBank || chosen?.bank || '',
                 telefono_emisor: ocrData?.telefonoEmisor || '',
-                telefono_receptor: ocrData?.telefonoReceptor || '',
+                telefono_receptor: ocrData?.telefonoReceptor || chosen?.number || '',
                 nombre_emisor: ocrData?.nombreEmisor || '',
-                nombre_receptor: ocrData?.nombreReceptor || '',
+                nombre_receptor: ocrData?.nombreReceptor || chosen?.owner || '',
                 concepto: ocrData?.concepto || '',
-                banco_detectado: ocrData?.bancoDetectado || '',
+                banco_detectado: ocrData?.bancoDetectado || chosen?.bank || '',
                 third_party_alert: showOcrAlert,
                 ocr_texto_completo: ocrData?.textoCompleto || ''
             }, token);
@@ -159,6 +188,7 @@ export default function WalletPage() {
                 setSinpeReference('');
                 setShowOcrAlert(false);
                 setOcrData(null);
+                setSelectedSinpeIndex('');
                 fetchWalletData();
                 setActiveTab('history');
             }
@@ -207,6 +237,8 @@ export default function WalletPage() {
 
     if (!isMounted) return null;
 
+    const chosenSinpe = selectedSinpeIndex !== '' ? sinpeNumbers[Number(selectedSinpeIndex)] : null;
+
     return (
         <main className="min-h-screen bg-gradient-to-br from-gray-900 to-gray-800 pb-24">
             <div className="bg-gradient-to-r from-emerald-800 to-emerald-600 p-6 rounded-b-3xl shadow-xl">
@@ -233,7 +265,35 @@ export default function WalletPage() {
             {activeTab === 'recharge' && (
                 <div className="mx-4 mt-6 bg-white/5 rounded-2xl p-5 border border-white/10">
                     <h2 className="text-white font-black text-lg mb-4">📱 Recargar por SINPE</h2>
-                    
+
+                    {sinpeNumbers.length > 0 && (
+                        <div className="mb-4">
+                            <label className="text-gray-400 text-xs font-black uppercase block mb-2">🎯 ¿A cuál número SINPE enviaste?</label>
+                            <select
+                                value={selectedSinpeIndex}
+                                onChange={(e) => setSelectedSinpeIndex(e.target.value)}
+                                className="w-full bg-gray-800 border border-white/10 p-4 rounded-xl text-white font-black outline-none"
+                            >
+                                <option value="">-- Selecciona una opción --</option>
+                                {sinpeNumbers.map((s, i) => (
+                                    <option key={i} value={String(i)}>
+                                        {s.bank || 'SINPE'} — {s.number}
+                                    </option>
+                                ))}
+                            </select>
+                            {chosenSinpe && (
+                                <div className="mt-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-3">
+                                    <p className="text-emerald-400 text-[10px] font-black uppercase mb-1">Datos para transferir:</p>
+                                    <div className="space-y-1 text-xs">
+                                        <div><span className="text-gray-400">🏦 Banco:</span> <span className="text-white font-bold">{chosenSinpe.bank}</span></div>
+                                        <div><span className="text-gray-400">📞 Número:</span> <span className="text-white font-bold">{chosenSinpe.number}</span></div>
+                                        <div><span className="text-gray-400">👤 A nombre de:</span> <span className="text-white font-bold">{chosenSinpe.owner}</span></div>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
                     <div className="mb-4">
                         <label className="text-gray-400 text-xs font-black uppercase block mb-2">📎 Compartir comprobante SINPE</label>
                         <label className="w-full py-3 bg-blue-600 rounded-xl text-white font-black text-center text-sm cursor-pointer transition-all hover:bg-blue-700 block">
