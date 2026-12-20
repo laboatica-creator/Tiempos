@@ -140,6 +140,38 @@ export const getPaymentMethods = async (req: AuthRequest, res: Response) => {
     }
 };
 
+// 🔥 NUEVO: Endpoint PÚBLICO que devuelve los números SINPE configurados por el admin
+// (clave 'sinpe_numbers' en system_settings). No requiere autenticación.
+export const getPublicSinpeNumbers = async (req: AuthRequest, res: Response) => {
+    try {
+        const result = await pool.query(
+            `SELECT value FROM system_settings WHERE key = 'sinpe_numbers'`
+        );
+        let list: any[] = [];
+        if (result.rows.length > 0) {
+            const raw = result.rows[0].value;
+            try {
+                const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+                if (Array.isArray(parsed)) list = parsed;
+            } catch (e) {
+                console.error('Error parsing sinpe_numbers:', e);
+            }
+        }
+        // Solo devolvemos opciones que tengan número (descarta filas vacías)
+        const sinpeNumbers = list
+            .filter((s: any) => s && s.number && String(s.number).trim() !== '')
+            .map((s: any) => ({
+                number: String(s.number || '').trim(),
+                bank: String(s.bank || '').trim(),
+                owner: String(s.owner || '').trim()
+            }));
+        res.json({ sinpe_numbers: sinpeNumbers });
+    } catch (error) {
+        console.error('Error fetching public sinpe numbers:', error);
+        res.status(500).json({ error: 'Error interno' });
+    }
+};
+
 // 🔥 CORREGIDO: Verifica si ya existe antes de insertar
 export const addPaymentMethod = async (req: AuthRequest, res: Response) => {
     try {
