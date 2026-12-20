@@ -16,6 +16,14 @@ import {
     updateSystemSettings,
     getSalesReport
 } from '../controllers/admin.controller';
+import {
+    getDashboardReport,
+    getSalesReport as getSalesReportV2,
+    getPlayersReport,
+    getSinpeDepositsReport,
+    getWithdrawalsReport,
+    getWinnersReport
+} from '../controllers/admin.reports';
 import { approveRecharge, rejectRecharge, getPendingRecharges, adjustWalletBalance, getPendingWithdrawals, approveWithdrawal } from '../controllers/wallet.controller';
 import { exportDatabase, importDatabase } from '../controllers/backup.controller';
 import { authenticateJWT, requireRole, requirePermission } from '../middlewares/auth.middleware';
@@ -36,6 +44,15 @@ router.get('/stats', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), getDa
 router.get('/stats/report', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), getSalesReport);
 router.get('/transactions', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), getRecentTransactions);
 router.get('/exposure/:lotteryType', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), getRiskExposure);
+
+// ==================== REPORTES (admin.reports.ts) ====================
+router.get('/reports/dashboard', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), getDashboardReport);
+router.get('/reports/sales', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), getSalesReportV2);
+router.get('/reports/players', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), getPlayersReport);
+router.get('/reports/sinpe', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), getSinpeDepositsReport);
+router.get('/reports/withdrawals', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), getWithdrawalsReport);
+router.get('/reports/winners', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), getWinnersReport);
+
 router.get('/users', authenticateJWT, requirePermission('players'), getAllPlayers);
 router.put('/users/:id', authenticateJWT, requirePermission('players'), updatePlayer);
 router.delete('/users/:id', authenticateJWT, requirePermission('players'), deletePlayer);
