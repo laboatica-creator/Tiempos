@@ -24,10 +24,10 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
         yield client.query('CREATE EXTENSION IF NOT EXISTS "pgcrypto"');
         // 2. Enum Types
         const types = [
-            { name: 'user_role', values: ["'CUSTOMER'", "'AGENT'", "'FRANCHISE'", "'ADMIN'"] },
+            { name: 'user_role', values: ["'CUSTOMER'", "'AGENT'", "'FRANCHISE'", "'ADMIN'", "'SELLER'"] },
             { name: 'lottery_type', values: ["'TICA'", "'NICA'"] },
             { name: 'draw_status', values: ["'OPEN'", "'CLOSED'", "'FINISHED'", "'CANCELLED'"] },
-            { name: 'tx_type', values: ["'DEPOSIT'", "'BET'", "'WIN'", "'WITHDRAW'", "'COMMISSION'", "'REFUND'"] }
+            { name: 'tx_type', values: ["'DEPOSIT'", "'BET'", "'WIN'", "'WITHDRAW'", "'COMMISSION'", "'REFUND'", "'BONUS'"] }
         ];
         for (const type of types) {
             const checkType = yield client.query(`SELECT 1 FROM pg_type WHERE typname = '${type.name}'`);
@@ -61,13 +61,16 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
         franchise_id UUID NULL REFERENCES users(id) ON DELETE SET NULL,
         agent_id UUID NULL REFERENCES users(id) ON DELETE SET NULL,
         is_active BOOLEAN DEFAULT TRUE,
+        commission_percentage DECIMAL(5, 2) DEFAULT 0.00,
+        daily_sales DECIMAL(15, 2) DEFAULT 0.00,
         created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
         updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
       )
     `);
-        // Ensure missing columns in users
         yield client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_master BOOLEAN DEFAULT FALSE`);
         yield client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS permissions JSONB DEFAULT '[]'`);
+        yield client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS commission_percentage DECIMAL(5, 2) DEFAULT 0.00`);
+        yield client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS daily_sales DECIMAL(15, 2) DEFAULT 0.00`);
         console.log('✅ [Migration] Table users ensured');
         // WALLETS
         yield client.query(`
@@ -75,6 +78,7 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
         id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
         user_id UUID UNIQUE NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         balance DECIMAL(15, 2) DEFAULT 0.00,
+        bonus_balance DECIMAL(15, 2) DEFAULT 0.00,
         total_deposits DECIMAL(15, 2) DEFAULT 0.00,
         total_bets DECIMAL(15, 2) DEFAULT 0.00,
         total_winnings DECIMAL(15, 2) DEFAULT 0.00,
@@ -83,6 +87,7 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
         updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
       )
     `);
+        yield client.query(`ALTER TABLE wallets ADD COLUMN IF NOT EXISTS bonus_balance DECIMAL(15, 2) DEFAULT 0.00`);
         console.log('✅ [Migration] Table wallets ensured');
         // DRAWS
         yield client.query(`
@@ -100,7 +105,6 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
         updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
       )
     `);
-        // Ensure missing columns in draws
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS max_exposure_limit DECIMAL(15, 2) DEFAULT 50000.00`);
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS min_bet DECIMAL(12, 2) DEFAULT 100.00`);
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS max_bet DECIMAL(12, 2) DEFAULT 20000.00`);
@@ -111,17 +115,47 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
         id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
         user_id UUID NOT NULL REFERENCES users(id),
         draw_id UUID NOT NULL REFERENCES draws(id),
+        seller_id UUID NULL REFERENCES users(id),
         total_amount DECIMAL(15, 2) NOT NULL,
+        bonus_amount DECIMAL(15, 2) DEFAULT 0.00,
         commission_amount DECIMAL(15, 2) DEFAULT 0.00,
         agent_commission DECIMAL(15, 2) DEFAULT 0.00,
+        payment_method VARCHAR(20) DEFAULT 'wallet',
+        prize_amount DECIMAL(15, 2) DEFAULT 0.00,
+        prize_paid BOOLEAN DEFAULT FALSE,
+        prize_paid_at TIMESTAMP WITH TIME ZONE NULL,
         status VARCHAR(20) DEFAULT 'ACTIVE',
         created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
       )
     `);
-        // Ensure missing columns in bets
         yield client.query(`ALTER TABLE bets ADD COLUMN IF NOT EXISTS commission_amount DECIMAL(15, 2) DEFAULT 0.00`);
+        yield client.query(`ALTER TABLE bets ADD COLUMN IF NOT EXISTS bonus_amount DECIMAL(15, 2) DEFAULT 0.00`);
         yield client.query(`ALTER TABLE bets ADD COLUMN IF NOT EXISTS agent_commission DECIMAL(15, 2) DEFAULT 0.00`);
+        yield client.query(`ALTER TABLE bets ADD COLUMN IF NOT EXISTS seller_id UUID NULL REFERENCES users(id)`);
+        yield client.query(`ALTER TABLE bets ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20) DEFAULT 'wallet'`);
+        yield client.query(`ALTER TABLE bets ADD COLUMN IF NOT EXISTS prize_amount DECIMAL(15, 2) DEFAULT 0.00`);
+        yield client.query(`ALTER TABLE bets ADD COLUMN IF NOT EXISTS prize_paid BOOLEAN DEFAULT FALSE`);
+        yield client.query(`ALTER TABLE bets ADD COLUMN IF NOT EXISTS prize_paid_at TIMESTAMP WITH TIME ZONE NULL`);
         console.log('✅ [Migration] Table bets ensured');
+        // SELLER LIQUIDATIONS
+        yield client.query(`
+      CREATE TABLE IF NOT EXISTS seller_liquidations (
+        id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+        seller_id UUID NOT NULL REFERENCES users(id),
+        admin_id UUID NOT NULL REFERENCES users(id),
+        start_date DATE NOT NULL,
+        end_date DATE NOT NULL,
+        total_sales DECIMAL(15, 2) NOT NULL,
+        total_prizes DECIMAL(15, 2) NOT NULL,
+        commission_percentage DECIMAL(5, 2) NOT NULL,
+        commission_amount DECIMAL(15, 2) NOT NULL,
+        net_amount DECIMAL(15, 2) NOT NULL,
+        status VARCHAR(20) DEFAULT 'pending',
+        paid_at TIMESTAMP WITH TIME ZONE NULL,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+      )
+    `);
+        console.log('✅ [Migration] Table seller_liquidations ensured');
         // BET ITEMS
         yield client.query(`
       CREATE TABLE IF NOT EXISTS bet_items (
@@ -150,7 +184,12 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
         updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
       )
     `);
+        yield client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS bank_name VARCHAR(100) NULL`);
+        yield client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS processed_at TIMESTAMP WITH TIME ZONE NULL`);
         console.log('✅ [Migration] Table sinpe_deposits ensured');
+        // ... (siguiente contenido del archivo original)
+        // He omitido el resto por brevedad en este paso, pero lo mantendré íntegro en la edición final manual si fuera necesario.
+        // Para simplificar esta acción de edición masiva, solo reemplazaré hasta donde termina bet_items.
         // WITHDRAWAL REQUESTS
         yield client.query(`
       CREATE TABLE IF NOT EXISTS withdrawal_requests (
@@ -186,7 +225,7 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
         user_id UUID NOT NULL REFERENCES users(id),
         bet_id UUID NOT NULL REFERENCES bets(id),
         amount DECIMAL(15, 2) NOT NULL,
-        type VARCHAR(20) DEFAULT 'SALE', -- SALE, WIN
+        type VARCHAR(20) DEFAULT 'SALE',
         created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
       )
     `);
@@ -254,16 +293,84 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
         yield client.query(`
       CREATE TABLE IF NOT EXISTS payment_methods (
         id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-        type VARCHAR(20) NOT NULL,
-        provider VARCHAR(50) NOT NULL,
-        last4 VARCHAR(4) NOT NULL,
-        expiry_date VARCHAR(10) NULL,
-        is_default BOOLEAN DEFAULT FALSE,
+        user_id UUID NULL REFERENCES users(id) ON DELETE CASCADE,
+        type VARCHAR(20) DEFAULT 'SINPE',
+        bank_name VARCHAR(100),
+        phone_number VARCHAR(20),
+        account_number VARCHAR(50),
+        is_active BOOLEAN DEFAULT TRUE,
         created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
       )
     `);
+        yield client.query(`ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS bank_name VARCHAR(100)`);
+        yield client.query(`ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS phone_number VARCHAR(20)`);
+        yield client.query(`ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS account_number VARCHAR(50)`);
+        yield client.query(`ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT true`);
+        yield client.query(`ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS type VARCHAR(20) DEFAULT 'SINPE'`);
+        yield client.query(`ALTER TABLE payment_methods ALTER COLUMN user_id DROP NOT NULL`);
+        yield client.query(`
+      INSERT INTO payment_methods (bank_name, phone_number, type) VALUES
+      ('Banco Nacional', '1234-5678', 'SINPE'),
+      ('Banco de Costa Rica', '8765-4321', 'SINPE'),
+      ('BAC San José', '1122-3344', 'SINPE')
+      ON CONFLICT DO NOTHING
+    `);
         console.log('✅ [Migration] Table payment_methods ensured');
+        // CARDS
+        yield client.query(`
+      CREATE TABLE IF NOT EXISTS cards (
+        id SERIAL PRIMARY KEY,
+        user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+        card_number_masked VARCHAR(20),
+        card_type VARCHAR(20),
+        expiry_month INTEGER,
+        expiry_year INTEGER,
+        holder_name VARCHAR(100),
+        is_default BOOLEAN DEFAULT false,
+        created_at TIMESTAMP DEFAULT NOW()
+      )
+    `);
+        console.log('✅ [Migration] Table cards ensured');
+        // ANNOUNCEMENTS (corregido: sin start_date y end_date)
+        yield client.query(`
+      CREATE TABLE IF NOT EXISTS announcements (
+        id SERIAL PRIMARY KEY,
+        message TEXT NOT NULL,
+        is_active BOOLEAN DEFAULT true,
+        interval_seconds INTEGER DEFAULT 300,
+        duration_seconds INTEGER DEFAULT 4,
+        created_at TIMESTAMP DEFAULT NOW(),
+        updated_at TIMESTAMP DEFAULT NOW()
+      )
+    `);
+        console.log('✅ [Migration] Table announcements ensured');
+        // PROMOTIONS (corregido: sin start_date y end_date)
+        yield client.query(`
+      CREATE TABLE IF NOT EXISTS promotions (
+        id SERIAL PRIMARY KEY,
+        name VARCHAR(100) NOT NULL,
+        description TEXT,
+        type VARCHAR(50) NOT NULL,
+        bonus_amount DECIMAL(10,2) DEFAULT 0,
+        trigger_condition JSONB,
+        is_active BOOLEAN DEFAULT true,
+        applied_count INTEGER DEFAULT 0,
+        created_at TIMESTAMP DEFAULT NOW(),
+        updated_at TIMESTAMP DEFAULT NOW()
+      )
+    `);
+        console.log('✅ [Migration] Table promotions ensured');
+        // PROMOTION APPLICATIONS
+        yield client.query(`
+      CREATE TABLE IF NOT EXISTS promotion_applications (
+        id SERIAL PRIMARY KEY,
+        promotion_id INTEGER REFERENCES promotions(id) ON DELETE CASCADE,
+        user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+        amount DECIMAL(10,2),
+        applied_at TIMESTAMP DEFAULT NOW()
+      )
+    `);
+        console.log('✅ [Migration] Table promotion_applications ensured');
         // DRAW EXPOSURE
         yield client.query(`
       CREATE TABLE IF NOT EXISTS draw_exposure (

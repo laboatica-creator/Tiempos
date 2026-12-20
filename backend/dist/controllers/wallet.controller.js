@@ -9,206 +9,135 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.getWinningsHistory = exports.getDepositHistory = exports.approveWithdrawal = exports.getPendingWithdrawals = exports.adjustWalletBalance = exports.deletePaymentMethod = exports.addPaymentMethod = exports.getPaymentMethods = exports.getPendingRecharges = exports.approveRecharge = exports.requestWithdrawal = exports.createSinpeRecharge = exports.getWalletBalance = void 0;
-const index_1 = require("../index");
+exports.getWinningsHistory = exports.getDepositHistory = exports.approveWithdrawal = exports.getPendingWithdrawals = exports.adjustWalletBalance = exports.getPendingRecharges = exports.rejectRecharge = exports.approveRecharge = exports.getWalletHistory = exports.getWalletTransactions = exports.deletePaymentMethod = exports.addPaymentMethod = exports.getPaymentMethods = exports.requestWithdrawal = exports.createSinpeRecharge = exports.getWalletBalance = void 0;
+const db_1 = require("../database/db");
 const getWalletBalance = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     var _a;
     try {
         const userId = (_a = req.user) === null || _a === void 0 ? void 0 : _a.id;
-        const result = yield index_1.pool.query(`SELECT balance, total_deposits, total_bets, total_winnings FROM wallets WHERE user_id = $1`, [userId]);
-        if (result.rows.length === 0) {
-            return res.status(404).json({ error: 'Wallet not found' });
-        }
+        const result = yield db_1.pool.query(`SELECT balance, bonus_balance, total_deposits, total_bets, total_winnings FROM wallets WHERE user_id = $1`, [userId]);
+        if (result.rows.length === 0)
+            return res.status(404).json({ error: 'Billetera no encontrada' });
         res.json(result.rows[0]);
     }
     catch (error) {
         console.error('Error fetching wallet balance:', error);
-        res.status(500).json({ error: 'Internal server error' });
+        res.status(500).json({ error: 'Error interno' });
     }
 });
 exports.getWalletBalance = getWalletBalance;
-const ocr_service_1 = require("../services/ocr.service");
 const createSinpeRecharge = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     var _a;
     try {
         const userId = (_a = req.user) === null || _a === void 0 ? void 0 : _a.id;
-        const { amount, reference_number, receipt_image_url, method_type } = req.body;
-        if (!reference_number) {
-            return res.status(400).json({ error: 'Referencia requerida.' });
-        }
-        // Fraud detection: check if reference already exists
-        const duplicateCheck = yield index_1.pool.query(`SELECT id FROM sinpe_deposits WHERE reference_number = $1`, [reference_number]);
-        if (duplicateCheck.rows.length > 0) {
-            return res.status(400).json({ error: 'Esta referencia ya ha sido registrada.' });
-        }
-        // Optional OCR Processing if image is provided
-        let ocrResult = null;
-        if (receipt_image_url) {
-            ocrResult = yield ocr_service_1.OCRService.processReceipt(receipt_image_url);
-            // Basic fraud detection: compare hash
-            const hashCheck = yield index_1.pool.query(`SELECT id FROM sinpe_deposits WHERE receipt_hash = $1`, [ocrResult.hash]);
-            if (hashCheck.rows.length > 0) {
-                return res.status(400).json({ error: 'Este comprobante ya ha sido utilizado.' });
+        const { amount, reference_number, bank_name, telefono_emisor, telefono_receptor, nombre_emisor, nombre_receptor, concepto, banco_detectado, third_party_alert, ocr_texto_completo } = req.body;
+        if (!reference_number)
+            return res.status(400).json({ error: 'Referencia requerida' });
+        // Verificar si ya existe una solicitud con esta referencia
+        const existing = yield db_1.pool.query(`SELECT id, status FROM sinpe_deposits WHERE reference_number = $1`, [reference_number]);
+        if (existing.rows.length > 0) {
+            const estado = existing.rows[0].status;
+            if (estado === 'PENDING') {
+                return res.status(400).json({ error: '⚠️ Ya existe una solicitud de recarga PENDIENTE con esta referencia.' });
+            }
+            else if (estado === 'APPROVED') {
+                return res.status(400).json({ error: '⚠️ Esta referencia ya fue APROBADA anteriormente.' });
+            }
+            else if (estado === 'REJECTED') {
+                return res.status(400).json({ error: '⚠️ Esta referencia fue RECHAZADA anteriormente. Contacte al administrador.' });
             }
         }
-        const result = yield index_1.pool.query(`INSERT INTO sinpe_deposits (user_id, amount, reference_number, receipt_hash, sender_name, method_type) 
-             VALUES ($1, $2, $3, $4, $5, $6) 
-             RETURNING id, amount, status, created_at`, [userId, amount, reference_number, (ocrResult === null || ocrResult === void 0 ? void 0 : ocrResult.hash) || null, (ocrResult === null || ocrResult === void 0 ? void 0 : ocrResult.senderName) || null, method_type || 'SINPE']);
-        res.status(201).json({ message: 'Recarga enviada y pendiente de aprobación.' });
+        yield db_1.pool.query(`INSERT INTO sinpe_deposits (
+                user_id, amount, reference_number, bank_name, status,
+                telefono_emisor, telefono_receptor, nombre_emisor, nombre_receptor,
+                concepto, banco_detectado, third_party_alert, ocr_texto_completo
+            ) VALUES ($1, $2, $3, $4, 'PENDING', $5, $6, $7, $8, $9, $10, $11, $12)`, [
+            userId, amount, reference_number, bank_name || 'SINPE MOVIL',
+            telefono_emisor || null, telefono_receptor || null,
+            nombre_emisor || null, nombre_receptor || null,
+            concepto || null, banco_detectado || null,
+            third_party_alert || false, ocr_texto_completo || null
+        ]);
+        res.status(201).json({ message: 'Recarga reportada' });
     }
     catch (error) {
         console.error('Error creating recharge:', error);
-        res.status(500).json({ error: 'Error interno de servidor' });
+        if (error.code === '23505') {
+            return res.status(400).json({ error: '⚠️ Esta referencia SINPE ya existe en el sistema.' });
+        }
+        res.status(500).json({ error: 'Error al procesar recarga' });
     }
 });
 exports.createSinpeRecharge = createSinpeRecharge;
 const requestWithdrawal = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     var _a;
-    try {
-        const userId = (_a = req.user) === null || _a === void 0 ? void 0 : _a.id;
-        const { amount, method, details } = req.body;
-        if (!amount || amount <= 0)
-            return res.status(400).json({ error: 'Monto inválido.' });
-        if (!method || !['SINPE', 'IBAN'].includes(method))
-            return res.status(400).json({ error: 'Método no válido.' });
-        if (method === 'IBAN' && !details)
-            return res.status(400).json({ error: 'Se requiere el número de cuenta IBAN.' });
-        const client = yield index_1.pool.connect();
-        try {
-            yield client.query('BEGIN');
-            const walletRes = yield client.query('SELECT id, balance FROM wallets WHERE user_id = $1 FOR UPDATE', [userId]);
-            if (walletRes.rows.length === 0)
-                throw new Error('Billetera no encontrada');
-            const wallet = walletRes.rows[0];
-            if (Number(wallet.balance) < Number(amount)) {
-                yield client.query('ROLLBACK');
-                return res.status(400).json({ error: 'Fondos insuficientes para solicitar este retiro.' });
-            }
-            // Deduct immediately locally to lock funds (or leave as pending logic, here we deduct to lock)
-            yield client.query(`UPDATE wallets SET balance = balance - $1, updated_at = NOW() WHERE id = $2`, [amount, wallet.id]);
-            yield client.query(`INSERT INTO withdrawal_requests (user_id, amount, method, details, status) VALUES ($1, $2, $3, $4, 'PENDING')`, [userId, amount, method, details || 'SINPE REGISTRADO']);
-            yield client.query('COMMIT');
-            res.status(201).json({ message: 'Solicitud de retiro enviada correctamente. Fondos bloqueados temporalmente.' });
-        }
-        catch (e) {
-            yield client.query('ROLLBACK');
-            res.status(500).json({ error: e.message });
-        }
-        finally {
-            client.release();
-        }
-    }
-    catch (error) {
-        console.error('Error requesting withdrawal:', error);
-        res.status(500).json({ error: 'Error interno de servidor' });
-    }
-});
-exports.requestWithdrawal = requestWithdrawal;
-const approveRecharge = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
-    var _a;
-    const adminId = (_a = req.user) === null || _a === void 0 ? void 0 : _a.id;
-    const { rechargeId } = req.params;
-    const client = yield index_1.pool.connect();
+    const userId = (_a = req.user) === null || _a === void 0 ? void 0 : _a.id;
+    const { amount, method, details } = req.body;
+    if (!amount || amount < 1000)
+        return res.status(400).json({ error: 'Monto mínimo de retiro ₡1,000.' });
+    if (!method || !['SINPE', 'IBAN'].includes(method))
+        return res.status(400).json({ error: 'Método no válido.' });
+    const client = yield db_1.pool.connect();
     try {
         yield client.query('BEGIN');
-        // Check recharge status
-        const rechargeRes = yield client.query(`SELECT * FROM sinpe_deposits WHERE id = $1 FOR UPDATE`, [rechargeId]);
-        if (rechargeRes.rows.length === 0) {
-            yield client.query('ROLLBACK');
-            return res.status(404).json({ error: 'Recharge not found.' });
+        const walletRes = yield client.query('SELECT id, balance FROM wallets WHERE user_id = $1 FOR UPDATE', [userId]);
+        const wallet = walletRes.rows[0];
+        if (Number(wallet.balance) < Number(amount)) {
+            throw new Error('Saldo insuficiente. El bono promocional no es retirable.');
         }
-        const recharge = rechargeRes.rows[0];
-        if (recharge.status !== 'PENDING') {
-            yield client.query('ROLLBACK');
-            return res.status(400).json({ error: `Recharge is already ${recharge.status}.` });
-        }
-        // Update recharge status
-        yield client.query(`UPDATE sinpe_deposits SET status = 'APPROVED', approved_by = $1, updated_at = NOW() WHERE id = $2`, [adminId, rechargeId]);
-        // Credit Wallet
-        const walletRes = yield client.query(`UPDATE wallets SET balance = balance + $1, total_deposits = total_deposits + $1, updated_at = NOW() WHERE user_id = $2 RETURNING id, balance`, [recharge.amount, recharge.user_id]);
-        const walletId = walletRes.rows[0].id;
-        // Create Wallet Transaction
-        yield client.query(`INSERT INTO wallet_transactions (wallet_id, type, amount, description, reference_id) VALUES ($1, 'DEPOSIT', $2, 'SINPE Recharge Approved', $3)`, [walletId, recharge.amount, rechargeId]);
+        yield client.query('UPDATE wallets SET balance = balance - $1 WHERE id = $2', [amount, wallet.id]);
+        yield client.query(`INSERT INTO wallet_transactions (wallet_id, type, amount, description) VALUES ($1, 'WITHDRAW', $2, $3)`, [wallet.id, amount, `Retiro solicitado vía ${method}`]);
+        yield client.query(`INSERT INTO withdrawal_requests (user_id, amount, method, details, status) VALUES ($1, $2, $3, $4, 'PENDING')`, [userId, amount, method, details]);
         yield client.query('COMMIT');
-        res.json({ message: 'Recharge approved and wallet credited successfully.' });
+        res.json({ message: 'Solicitud enviada correctamente.' });
     }
-    catch (error) {
+    catch (e) {
         yield client.query('ROLLBACK');
-        console.error('Error approving recharge:', error);
-        res.status(500).json({ error: 'Internal server error' });
+        res.status(400).json({ error: e.message });
     }
     finally {
         client.release();
     }
 });
-exports.approveRecharge = approveRecharge;
-const getPendingRecharges = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
-    var _a, _b;
-    try {
-        const role = (_a = req.user) === null || _a === void 0 ? void 0 : _a.role;
-        const userId = (_b = req.user) === null || _b === void 0 ? void 0 : _b.id;
-        // FRANCHISE sees only their players' deposits
-        // ADMIN sees only non-franchise players (franchise_id IS NULL)
-        let query;
-        let params;
-        if (role === 'FRANCHISE') {
-            query = `
-                SELECT sd.*, u.full_name as user_name, u.phone_number, u.email 
-                FROM sinpe_deposits sd 
-                JOIN users u ON sd.user_id = u.id 
-                WHERE sd.status = 'PENDING' AND u.franchise_id = $1
-                ORDER BY sd.created_at DESC`;
-            params = [userId];
-        }
-        else {
-            // ADMIN: only players NOT assigned to any franchise
-            query = `
-                SELECT sd.*, u.full_name as user_name, u.phone_number, u.email 
-                FROM sinpe_deposits sd 
-                JOIN users u ON sd.user_id = u.id 
-                WHERE sd.status = 'PENDING' AND u.franchise_id IS NULL
-                ORDER BY sd.created_at DESC`;
-            params = [];
-        }
-        const result = yield index_1.pool.query(query, params);
-        res.json(result.rows);
-    }
-    catch (error) {
-        console.error('Error fetching pending recharges:', error);
-        res.status(500).json({ error: 'Internal server error' });
-    }
-});
-exports.getPendingRecharges = getPendingRecharges;
+exports.requestWithdrawal = requestWithdrawal;
+// 🔥 CORREGIDO: Elimina duplicados por banco y teléfono
 const getPaymentMethods = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     var _a;
     try {
         const userId = (_a = req.user) === null || _a === void 0 ? void 0 : _a.id;
-        const result = yield index_1.pool.query(`SELECT id, type, provider, last4, is_default FROM payment_methods WHERE user_id = $1 ORDER BY created_at DESC`, [userId]);
+        const result = yield db_1.pool.query(`SELECT DISTINCT ON (bank_name, phone_number) 
+                id, 
+                bank_name as name, 
+                phone_number as "sinpePhone", 
+                account_number as account, 
+                is_active 
+             FROM payment_methods 
+             WHERE is_active = true 
+               AND (user_id = $1 OR user_id IS NULL)
+             ORDER BY bank_name, phone_number, user_id NULLS FIRST`, [userId]);
         res.json(result.rows);
     }
     catch (error) {
         console.error('Error fetching payment methods:', error);
-        res.status(500).json({ error: 'Internal server error' });
+        res.status(500).json({ error: 'Error bancos' });
     }
 });
 exports.getPaymentMethods = getPaymentMethods;
+// 🔥 CORREGIDO: Verifica si ya existe antes de insertar
 const addPaymentMethod = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     var _a;
     try {
         const userId = (_a = req.user) === null || _a === void 0 ? void 0 : _a.id;
-        const { type, provider, card_number, expiry_date } = req.body;
-        if (!card_number || card_number.length < 13) {
-            return res.status(400).json({ error: 'Invalid card number' });
+        const { type, bank_name, phone_number, account_number } = req.body;
+        // Verificar si ya existe un método de pago con el mismo banco y teléfono
+        const existing = yield db_1.pool.query(`SELECT id FROM payment_methods 
+             WHERE bank_name = $1 AND phone_number = $2 AND (user_id = $3 OR user_id IS NULL)`, [bank_name, phone_number, userId]);
+        if (existing.rows.length > 0) {
+            return res.status(400).json({ error: 'Este método de pago ya está registrado' });
         }
-        const last4 = card_number.slice(-4);
-        // Basic check for existing card
-        const check = yield index_1.pool.query(`SELECT id FROM payment_methods WHERE user_id = $1 AND last4 = $2 AND provider = $3`, [userId, last4, provider]);
-        if (check.rows.length > 0) {
-            return res.status(400).json({ error: 'This card is already registered.' });
-        }
-        const result = yield index_1.pool.query(`INSERT INTO payment_methods (user_id, type, provider, last4, expiry_date) 
-             VALUES ($1, $2, $3, $4, $5) RETURNING id, type, provider, last4`, [userId, type, provider, last4, expiry_date]);
-        res.status(201).json(result.rows[0]);
+        yield db_1.pool.query(`INSERT INTO payment_methods (user_id, type, bank_name, phone_number, account_number) 
+             VALUES ($1, $2, $3, $4, $5)`, [userId, type, bank_name, phone_number, account_number]);
+        res.status(201).json({ message: 'Método de pago agregado correctamente.' });
     }
     catch (error) {
         console.error('Error adding payment method:', error);
@@ -221,7 +150,7 @@ const deletePaymentMethod = (req, res) => __awaiter(void 0, void 0, void 0, func
     try {
         const userId = (_a = req.user) === null || _a === void 0 ? void 0 : _a.id;
         const { methodId } = req.params;
-        yield index_1.pool.query(`DELETE FROM payment_methods WHERE id = $1 AND user_id = $2`, [methodId, userId]);
+        yield db_1.pool.query(`DELETE FROM payment_methods WHERE id = $1 AND user_id = $2`, [methodId, userId]);
         res.json({ message: 'Payment method deleted' });
     }
     catch (error) {
@@ -230,45 +159,128 @@ const deletePaymentMethod = (req, res) => __awaiter(void 0, void 0, void 0, func
     }
 });
 exports.deletePaymentMethod = deletePaymentMethod;
-const adjustWalletBalance = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+const getWalletTransactions = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     var _a;
-    const { userId, amount, type, description } = req.body; // type: 'CREDIT' or 'DEBIT'
+    try {
+        const userId = (_a = req.user) === null || _a === void 0 ? void 0 : _a.id;
+        const query = `
+            SELECT t.id, t.amount, t.type, t.status, t.created_at, t.details, t.ocr_texto_completo FROM (
+                (SELECT id::text, amount, 'DEPÓSITO' as type, status, created_at, reference_number as details, ocr_texto_completo FROM sinpe_deposits WHERE user_id = $1)
+                UNION ALL
+                (SELECT id::text, amount, 'RETIRO' as type, status, created_at, details, NULL as ocr_texto_completo FROM withdrawal_requests WHERE user_id = $1)
+                UNION ALL
+                (SELECT wt.id::text, wt.amount, wt.type::text, 'COMPLETED' as status, wt.created_at, wt.description as details, NULL as ocr_texto_completo 
+                 FROM wallet_transactions wt JOIN wallets w ON wt.wallet_id = w.id WHERE w.user_id = $1)
+            ) t ORDER BY t.created_at DESC LIMIT 50
+        `;
+        const result = yield db_1.pool.query(query, [userId]);
+        res.json({ data: result.rows });
+    }
+    catch (error) {
+        console.error('Error fetching transactions:', error);
+        res.status(500).json({ error: 'Error en historial' });
+    }
+});
+exports.getWalletTransactions = getWalletTransactions;
+const getWalletHistory = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    (0, exports.getWalletTransactions)(req, res);
+});
+exports.getWalletHistory = getWalletHistory;
+const approveRecharge = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    var _a;
     const adminId = (_a = req.user) === null || _a === void 0 ? void 0 : _a.id;
-    const client = yield index_1.pool.connect();
+    const { rechargeId } = req.params;
+    const client = yield db_1.pool.connect();
     try {
         yield client.query('BEGIN');
-        // Check if wallet exists
-        const walletRes = yield client.query(`SELECT id, balance FROM wallets WHERE user_id = $1 FOR UPDATE`, [userId]);
-        if (walletRes.rows.length === 0) {
+        const rechargeRes = yield client.query(`SELECT * FROM sinpe_deposits WHERE id = $1 FOR UPDATE`, [rechargeId]);
+        if (rechargeRes.rows.length === 0) {
             yield client.query('ROLLBACK');
-            return res.status(404).json({ error: 'Wallet not found' });
+            return res.status(404).json({ error: 'Deposit not found.' });
         }
-        const walletId = walletRes.rows[0].id;
-        const currentBalance = parseFloat(walletRes.rows[0].balance);
-        const adjustmentAmount = parseFloat(amount);
-        let newBalance = currentBalance;
-        if (type === 'CREDIT') {
-            newBalance += adjustmentAmount;
+        const recharge = rechargeRes.rows[0];
+        if (recharge.status !== 'PENDING') {
+            yield client.query('ROLLBACK');
+            return res.status(400).json({ error: `Deposit is already ${recharge.status}.` });
+        }
+        yield client.query(`UPDATE sinpe_deposits SET status = 'APPROVED', approved_by = $1, updated_at = NOW() WHERE id = $2`, [adminId, rechargeId]);
+        const walletRes = yield client.query(`UPDATE wallets SET balance = balance + $1, total_deposits = total_deposits + $1, updated_at = NOW() WHERE user_id = $2 RETURNING id`, [recharge.amount, recharge.user_id]);
+        yield client.query(`INSERT INTO wallet_transactions (wallet_id, type, amount, description, reference_id) 
+             VALUES ($1, 'DEPOSIT', $2, 'SINPE Recharge Approved', $3)`, [walletRes.rows[0].id, recharge.amount, rechargeId]);
+        yield client.query('COMMIT');
+        res.json({ message: 'Recharge approved successfully.' });
+    }
+    catch (error) {
+        yield client.query('ROLLBACK');
+        console.error('Error approving recharge:', error);
+        res.status(500).json({ error: 'Internal server error' });
+    }
+    finally {
+        client.release();
+    }
+});
+exports.approveRecharge = approveRecharge;
+const rejectRecharge = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    const { rechargeId } = req.params;
+    try {
+        yield db_1.pool.query(`UPDATE sinpe_deposits SET status = 'REJECTED', updated_at = NOW() WHERE id = $1 AND status = 'PENDING'`, [rechargeId]);
+        res.json({ message: 'Recharge rejected successfully.' });
+    }
+    catch (error) {
+        console.error('Error rejecting recharge:', error);
+        res.status(500).json({ error: error.message });
+    }
+});
+exports.rejectRecharge = rejectRecharge;
+const getPendingRecharges = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    var _a, _b;
+    try {
+        const role = (_a = req.user) === null || _a === void 0 ? void 0 : _a.role;
+        const userId = (_b = req.user) === null || _b === void 0 ? void 0 : _b.id;
+        let query = `
+            SELECT sd.*, u.full_name as user_name, u.phone_number, u.email 
+            FROM sinpe_deposits sd 
+            JOIN users u ON sd.user_id = u.id 
+            WHERE sd.status = 'PENDING'
+        `;
+        const params = [];
+        if (role === 'FRANCHISE') {
+            query += ` AND u.franchise_id = $1`;
+            params.push(userId);
         }
         else {
-            newBalance -= adjustmentAmount;
+            query += ` AND u.franchise_id IS NULL`;
         }
-        if (newBalance < 0) {
-            yield client.query('ROLLBACK');
-            return res.status(400).json({ error: 'Insufficient funds for debit' });
-        }
-        // Update Wallet
-        yield client.query(`UPDATE wallets SET balance = $1, updated_at = NOW() WHERE id = $2`, [newBalance, walletId]);
-        // Record Transaction
-        yield client.query(`INSERT INTO wallet_transactions (wallet_id, type, amount, description, reference_id) 
-             VALUES ($1, $2, $3, $4, $5)`, [walletId, type === 'CREDIT' ? 'DEPOSIT' : 'WITHDRAW', adjustmentAmount, description || `Manual Adjustment by Admin ${adminId}`, adminId]);
+        query += ` ORDER BY sd.created_at DESC`;
+        const result = yield db_1.pool.query(query, params);
+        res.json(result.rows);
+    }
+    catch (error) {
+        console.error('Error fetching pending recharges:', error);
+        res.status(500).json({ error: 'Internal server error' });
+    }
+});
+exports.getPendingRecharges = getPendingRecharges;
+const adjustWalletBalance = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    const { userId, amount, type, description, target_balance = 'balance' } = req.body;
+    const client = yield db_1.pool.connect();
+    try {
+        yield client.query('BEGIN');
+        const balanceField = target_balance === 'bonus' ? 'bonus_balance' : 'balance';
+        const walletRes = yield client.query(`SELECT id FROM wallets WHERE user_id = $1 FOR UPDATE`, [userId]);
+        if (walletRes.rows.length === 0)
+            throw new Error('Wallet not found');
+        const walletId = walletRes.rows[0].id;
+        yield client.query(`UPDATE wallets SET ${balanceField} = ${balanceField} + $1, updated_at = NOW() WHERE id = $2`, [type === 'CREDIT' ? amount : -amount, walletId]);
+        yield client.query(`INSERT INTO wallet_transactions (wallet_id, type, amount, description) 
+             VALUES ($1, $2, $3, $4)`, [walletId, target_balance === 'bonus' ? 'BONUS' : (type === 'CREDIT' ? 'DEPOSIT' : 'WITHDRAW'), amount, description]);
         yield client.query('COMMIT');
-        res.json({ message: 'Balance adjusted successfully', newBalance });
+        res.json({ message: 'Balance adjusted successfully.' });
     }
     catch (error) {
         yield client.query('ROLLBACK');
         console.error('Error adjusting balance:', error);
-        res.status(500).json({ error: 'Internal server error' });
+        res.status(500).json({ error: error.message });
     }
     finally {
         client.release();
@@ -277,42 +289,44 @@ const adjustWalletBalance = (req, res) => __awaiter(void 0, void 0, void 0, func
 exports.adjustWalletBalance = adjustWalletBalance;
 const getPendingWithdrawals = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
-        const result = yield index_1.pool.query(`SELECT wr.*, u.full_name, u.phone_number, u.email 
+        const result = yield db_1.pool.query(`SELECT wr.*, u.full_name, u.phone_number, u.email 
              FROM withdrawal_requests wr 
              JOIN users u ON wr.user_id = u.id 
              WHERE wr.status = 'PENDING' ORDER BY wr.created_at DESC`);
         res.json(result.rows);
     }
     catch (error) {
-        console.error(error);
-        res.status(500).json({ error: 'Error fetching withdrawals' });
+        console.error('Error fetching pending withdrawals:', error);
+        res.status(500).json({ error: 'Internal server error' });
     }
 });
 exports.getPendingWithdrawals = getPendingWithdrawals;
 const approveWithdrawal = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     var _a;
     const { withdrawalId } = req.params;
-    const { status, admin_notes } = req.body; // APPROVED or REJECTED
+    const { status, admin_notes } = req.body;
     const adminId = (_a = req.user) === null || _a === void 0 ? void 0 : _a.id;
-    const client = yield index_1.pool.connect();
+    const client = yield db_1.pool.connect();
     try {
         yield client.query('BEGIN');
         const withdrawalRes = yield client.query(`SELECT * FROM withdrawal_requests WHERE id = $1 FOR UPDATE`, [withdrawalId]);
         if (withdrawalRes.rows.length === 0)
-            throw new Error('Retiro no encontrado.');
+            throw new Error('Withdrawal not found.');
         const withdrawal = withdrawalRes.rows[0];
         if (withdrawal.status !== 'PENDING')
-            throw new Error('Este retiro ya fue procesado.');
+            throw new Error('Already processed.');
         if (status === 'REJECTED') {
-            // Refund the wallet since we locked funds on request (see requestWithdrawal)
             yield client.query(`UPDATE wallets SET balance = balance + $1 WHERE user_id = $2`, [withdrawal.amount, withdrawal.user_id]);
+            yield client.query(`INSERT INTO wallet_transactions (wallet_id, type, amount, description) 
+                 SELECT id, 'REFUND', $1, 'Retiro RECHAZADO - Reembolso' FROM wallets WHERE user_id = $2`, [withdrawal.amount, withdrawal.user_id]);
         }
         yield client.query(`UPDATE withdrawal_requests SET status = $1, processed_by = $2, admin_notes = $3, updated_at = NOW() WHERE id = $4`, [status, adminId, admin_notes, withdrawalId]);
         yield client.query('COMMIT');
-        res.json({ message: `Retiro ${status.toLowerCase()} correctamente.` });
+        res.json({ message: `Withdrawal ${status.toLowerCase()} successfully.` });
     }
     catch (e) {
         yield client.query('ROLLBACK');
+        console.error('Error approving withdrawal:', e);
         res.status(500).json({ error: e.message });
     }
     finally {
@@ -324,12 +338,12 @@ const getDepositHistory = (req, res) => __awaiter(void 0, void 0, void 0, functi
     var _a;
     try {
         const userId = (_a = req.user) === null || _a === void 0 ? void 0 : _a.id;
-        const result = yield index_1.pool.query(`SELECT * FROM sinpe_deposits WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50`, [userId]);
+        const result = yield db_1.pool.query(`SELECT * FROM sinpe_deposits WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50`, [userId]);
         res.json(result.rows);
     }
     catch (error) {
-        console.error(error);
-        res.status(500).json({ error: 'Error fetching history' });
+        console.error('Error fetching deposit history:', error);
+        res.status(500).json({ error: 'Error al obtener historial de depósitos' });
     }
 });
 exports.getDepositHistory = getDepositHistory;
@@ -337,15 +351,15 @@ const getWinningsHistory = (req, res) => __awaiter(void 0, void 0, void 0, funct
     var _a;
     try {
         const userId = (_a = req.user) === null || _a === void 0 ? void 0 : _a.id;
-        const result = yield index_1.pool.query(`SELECT w.*, d.lottery_type, d.draw_date, d.draw_time 
+        const result = yield db_1.pool.query(`SELECT w.*, d.lottery_type, d.draw_date, d.draw_time 
              FROM winnings w 
              JOIN draws d ON w.draw_id = d.id 
              WHERE w.user_id = $1 ORDER BY w.created_at DESC`, [userId]);
         res.json(result.rows);
     }
     catch (error) {
-        console.error(error);
-        res.status(500).json({ error: 'Error fetching winnings' });
+        console.error('Error fetching winnings history:', error);
+        res.status(500).json({ error: 'Error al obtener historial de premios' });
     }
 });
 exports.getWinningsHistory = getWinningsHistory;

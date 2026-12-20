@@ -8,17 +8,35 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
         step((generator = generator.apply(thisArg, _arguments || [])).next());
     });
 };
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.cancelDraw = exports.getDraws = exports.setWinningNumber = exports.createDraw = void 0;
-const index_1 = require("../index");
-const email_service_1 = require("../services/email.service");
-// Formula: bet_amount * 90
+exports.liquidateDraw = exports.getSuggestedResults = exports.cancelDraw = exports.setWinningNumber = exports.getDraws = exports.createDraw = void 0;
+const db_1 = require("../database/db");
+const scraper_service_1 = require("../services/scraper.service");
+const bcrypt_1 = __importDefault(require("bcrypt"));
 const PAYOUT_MULTIPLIER = 90;
-const createDraw = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
-    // Admin only
-    const { lottery_type, draw_date, draw_time } = req.body;
+// 🔥 Función para determinar si un sorteo está abierto para apuestas (20 minutos antes)
+const isDrawOpenForBets = (drawTime, drawDate) => {
     try {
-        const result = yield index_1.pool.query(`INSERT INTO draws (lottery_type, draw_date, draw_time, status) VALUES ($1, $2, $3, 'OPEN') RETURNING *`, [lottery_type, draw_date, draw_time]);
+        const [year, month, day] = drawDate.split('-');
+        const [hour, minute] = drawTime.split(':');
+        const drawDateTime = new Date(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), 0);
+        const now = new Date();
+        const closeTime = new Date(drawDateTime.getTime() - 20 * 60 * 1000);
+        return now <= closeTime;
+    }
+    catch (error) {
+        console.error('[BET] Error en isDrawOpenForBets:', error);
+        return false;
+    }
+};
+const createDraw = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    const { lottery_type, draw_date, draw_time, min_bet, max_bet, max_exposure_limit } = req.body;
+    try {
+        const result = yield db_1.pool.query(`INSERT INTO draws (lottery_type, draw_date, draw_time, min_bet, max_bet, max_exposure_limit) 
+             VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`, [lottery_type, draw_date, draw_time, min_bet || 100, max_bet || 20000, max_exposure_limit || 50000]);
         res.status(201).json(result.rows[0]);
     }
     catch (error) {
@@ -27,86 +45,54 @@ const createDraw = (req, res) => __awaiter(void 0, void 0, void 0, function* () 
     }
 });
 exports.createDraw = createDraw;
-const setWinningNumber = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
-    // Admin only
-    const { drawId } = req.params;
-    const { winning_number } = req.body;
-    const client = yield index_1.pool.connect();
-    try {
-        yield client.query('BEGIN');
-        // Close draw if not closed
-        const drawRes = yield client.query(`UPDATE draws SET status = 'FINISHED', winning_number = $1, updated_at = NOW() WHERE id = $2 RETURNING *`, [winning_number, drawId]);
-        if (drawRes.rows.length === 0) {
-            yield client.query('ROLLBACK');
-            return res.status(404).json({ error: 'Draw not found.' });
-        }
-        const draw = drawRes.rows[0];
-        // 1. Find winning bet items
-        const winningItemsRes = yield client.query(`SELECT bi.id, bi.bet_id, bi.amount, b.user_id, u.email 
-             FROM bet_items bi
-             JOIN bets b ON bi.bet_id = b.id
-             JOIN users u ON b.user_id = u.id
-             WHERE b.draw_id = $1 AND bi.number = $2 AND bi.status = 'PENDING'`, [drawId, winning_number]);
-        const winningItems = winningItemsRes.rows;
-        // Process Winnings
-        for (const item of winningItems) {
-            const prize = item.amount * PAYOUT_MULTIPLIER;
-            // Update Bet Item
-            yield client.query(`UPDATE bet_items SET status = 'WON', prize = $1 WHERE id = $2`, [prize, item.id]);
-            // Insert into Winnings
-            yield client.query(`INSERT INTO winnings (bet_item_id, user_id, draw_id, amount) VALUES ($1, $2, $3, $4)`, [item.id, item.user_id, drawId, prize]);
-            // Update user wallet
-            const walletRes = yield client.query(`UPDATE wallets SET balance = balance + $1, total_winnings = total_winnings + $1, updated_at = NOW() WHERE user_id = $2 RETURNING id`, [prize, item.user_id]);
-            // Add Wallet transaction
-            yield client.query(`INSERT INTO wallet_transactions (wallet_id, type, amount, description, reference_id) VALUES ($1, 'WIN', $2, 'Prize Winnings', $3)`, [walletRes.rows[0].id, prize, item.id]);
-            // Send notification email
-            if (item.email) {
-                const drawInfo = `${draw.lottery_type} - ${draw.draw_date} ${draw.draw_time}`;
-                try {
-                    yield (0, email_service_1.sendWinnerNotificationEmail)(item.email, drawInfo, winning_number, prize);
-                }
-                catch (e) {
-                    console.warn('Failed to send winner email:', e);
-                }
-            }
-        }
-        // Set all other items to LOST
-        yield client.query(`UPDATE bet_items bi
-             SET status = 'LOST'
-             FROM bets b
-             WHERE bi.bet_id = b.id AND b.draw_id = $1 AND bi.number != $2 AND bi.status = 'PENDING'`, [drawId, winning_number]);
-        // Update overall bet status (WON if at least one item won, else LOST)
-        yield client.query(`UPDATE bets b
-             SET status = CASE 
-                WHEN EXISTS (SELECT 1 FROM bet_items bi WHERE bi.bet_id = b.id AND bi.status = 'WON') THEN 'WON'
-                ELSE 'LOST'
-             END
-             WHERE b.draw_id = $1 AND b.status = 'ACTIVE'`, [drawId]);
-        yield client.query('COMMIT');
-        res.json({ message: 'Winning registered and payouts processed.', winnersCount: winningItems.length, draw });
-    }
-    catch (error) {
-        yield client.query('ROLLBACK');
-        console.error('Error processing winnings:', error);
-        res.status(500).json({ error: 'Internal server error while processing payouts.' });
-    }
-    finally {
-        client.release();
-    }
-});
-exports.setWinningNumber = setWinningNumber;
 const getDraws = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
-        const result = yield index_1.pool.query(`SELECT d.*, COALESCE(SUM(b.total_amount), 0) as total_sold
-             FROM draws d
-             LEFT JOIN bets b ON d.id = b.draw_id AND b.status != 'CANCELLED'
-             GROUP BY d.id
-             ORDER BY 
-                 d.draw_date ASC,
-                 d.draw_time ASC,
-                 CASE WHEN d.status = 'OPEN' THEN 0 WHEN d.status = 'CLOSED' THEN 1 ELSE 2 END ASC
-             LIMIT 500`);
-        res.json(result.rows);
+        const { date, status } = req.query;
+        // 🔥 Obtener fecha actual de Costa Rica de forma robusta
+        const today = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'America/Costa_Rica',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit'
+        }).format(new Date());
+        console.log(`[DRAWS] Fecha hoy CR: ${today}`);
+        let query = `
+            SELECT 
+                d.id,
+                d.lottery_type,
+                TO_CHAR(d.draw_date, 'YYYY-MM-DD') as draw_date,
+                d.draw_time,
+                d.status,
+                d.winning_number,
+                d.max_exposure_limit,
+                d.min_bet,
+                d.max_bet,
+                d.is_settled,
+                (SELECT COALESCE(SUM(total_amount), 0) FROM bets WHERE draw_id = d.id AND status != 'CANCELLED' AND status != 'refunded') as total_sold
+            FROM draws d 
+            WHERE 1=1
+        `;
+        const params = [];
+        if (date) {
+            params.push(date);
+            query += ` AND d.draw_date = $${params.length}`;
+        }
+        else if (status === 'ACTIVE') {
+            params.push(today);
+            query += ` AND d.draw_date >= $${params.length} AND d.status = 'OPEN'`;
+        }
+        query += ` ORDER BY d.draw_date ASC, d.draw_time ASC LIMIT 100`;
+        const result = yield db_1.pool.query(query, params);
+        let draws = result.rows;
+        if (status === 'ACTIVE') {
+            draws = draws.map(draw => {
+                // draw.draw_date ya viene formateado como YYYY-MM-DD por el TO_CHAR
+                const isOpen = isDrawOpenForBets(draw.draw_time, draw.draw_date);
+                draw.can_bet = isOpen;
+                return draw;
+            });
+        }
+        res.json(draws);
     }
     catch (error) {
         console.error('Error fetching draws:', error);
@@ -114,45 +100,191 @@ const getDraws = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     }
 });
 exports.getDraws = getDraws;
-const cancelDraw = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+const setWinningNumber = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    var _a;
     const { drawId } = req.params;
-    const client = yield index_1.pool.connect();
+    const { winning_number, admin_password, is_correction, reason } = req.body;
+    const userId = (_a = req.user) === null || _a === void 0 ? void 0 : _a.id;
+    const client = yield db_1.pool.connect();
     try {
         yield client.query('BEGIN');
-        // 1. Get Draw info and ensure it's cancelable
-        const drawRes = yield client.query(`SELECT * FROM draws WHERE id = $1`, [drawId]);
+        const drawRes = yield client.query(`SELECT * FROM draws WHERE id = $1 FOR UPDATE`, [drawId]);
         if (drawRes.rows.length === 0) {
-            yield client.query('ROLLBACK');
-            return res.status(404).json({ error: 'Draw not found.' });
+            throw new Error('Sorteo no encontrado.');
         }
         const draw = drawRes.rows[0];
-        if (draw.status === 'FINISHED' || draw.status === 'CANCELLED') {
-            yield client.query('ROLLBACK');
-            return res.status(400).json({ error: `Cannot cancel a draw with status ${draw.status}` });
+        const drawDateTime = new Date(`${draw.draw_date}T${draw.draw_time}:00`);
+        const horaGracia = new Date(drawDateTime.getTime() + 60 * 60 * 1000);
+        const ahora = new Date();
+        const fueraDeTiempo = ahora > horaGracia;
+        const necesitaPassword = (draw.winning_number !== null && is_correction === true) || fueraDeTiempo;
+        if (necesitaPassword) {
+            const adminCheck = yield client.query(`SELECT password_hash FROM users WHERE id = $1 AND role = 'ADMIN'`, [userId]);
+            if (adminCheck.rows.length === 0) {
+                return res.status(403).json({ error: 'No autorizado. Solo administradores.' });
+            }
+            const isValidPassword = yield bcrypt_1.default.compare(admin_password, adminCheck.rows[0].password_hash);
+            if (!isValidPassword) {
+                return res.status(403).json({ error: 'Contraseña de administrador incorrecta.' });
+            }
         }
-        // 2. Find all active bets for this draw to refund
-        const betsToRefund = yield client.query(`SELECT id, user_id, total_amount FROM bets WHERE draw_id = $1 AND status = 'ACTIVE'`, [drawId]);
-        for (const bet of betsToRefund.rows) {
-            // Refund wallet
-            const walletRes = yield client.query(`UPDATE wallets SET balance = balance + $1, updated_at = NOW() WHERE user_id = $2 RETURNING id`, [bet.total_amount, bet.user_id]);
-            // Record transaction
-            yield client.query(`INSERT INTO wallet_transactions (wallet_id, type, amount, description, reference_id) 
-                 VALUES ($1, 'REFUND', $2, $3, $4)`, [walletRes.rows[0].id, bet.total_amount, `Refund for cancelled draw: ${draw.lottery_type} ${draw.draw_time}`, bet.id]);
-            // Update bet status
-            yield client.query(`UPDATE bets SET status = 'CANCELLED' WHERE id = $1`, [bet.id]);
+        const isCorrection = draw.winning_number !== null && is_correction === true;
+        if (isCorrection) {
+            console.log(`🔄 Revirtiendo premios del número anterior: ${draw.winning_number}`);
+            const previousWinners = yield client.query(`SELECT bi.*, b.user_id, w.id as winning_id, w.amount as prize_amount
+                 FROM bet_items bi
+                 JOIN bets b ON bi.bet_id = b.id
+                 JOIN winnings w ON w.bet_item_id = bi.id
+                 WHERE b.draw_id = $1 AND bi.number = $2`, [drawId, draw.winning_number]);
+            for (const winner of previousWinners.rows) {
+                yield client.query(`UPDATE wallets SET balance = balance - $1, total_winnings = total_winnings - $1 
+                     WHERE user_id = $2`, [winner.prize_amount, winner.user_id]);
+                yield client.query(`DELETE FROM winnings WHERE id = $1`, [winner.winning_id]);
+                yield client.query(`INSERT INTO wallet_transactions (wallet_id, type, amount, description) 
+                     SELECT id, 'REFUND', $1, 'REVERSIÓN: Corrección de número ganador' 
+                     FROM wallets WHERE user_id = $2`, [winner.prize_amount, winner.user_id]);
+            }
+            yield client.query(`INSERT INTO draw_winner_audit (draw_id, old_winning_number, new_winning_number, changed_by, reason)
+                 VALUES ($1, $2, $3, $4, $5)`, [drawId, draw.winning_number, winning_number, userId, reason || 'Corrección manual']);
+            console.log(`✅ Revertidos ${previousWinners.rows.length} premios anteriores`);
         }
-        // 3. Update draw status
-        yield client.query(`UPDATE draws SET status = 'CANCELLED', updated_at = NOW() WHERE id = $1`, [drawId]);
+        yield client.query(`UPDATE draws 
+             SET winning_number = $1, 
+                 status = 'FINISHED',
+                 winner_set_by = $2,
+                 winner_set_at = NOW(),
+                 winner_modified_by = $3,
+                 winner_modified_at = NOW(),
+                 updated_at = NOW()
+             WHERE id = $4`, [winning_number, userId, isCorrection ? userId : null, drawId]);
+        const winningBets = yield client.query(`SELECT bi.*, b.user_id, b.payment_method 
+             FROM bet_items bi
+             JOIN bets b ON bi.bet_id = b.id
+             WHERE b.draw_id = $1 AND bi.number = $2 AND b.status = 'ACTIVE'`, [drawId, winning_number]);
+        for (const item of winningBets.rows) {
+            const prize = Number(item.amount) * PAYOUT_MULTIPLIER;
+            if (item.payment_method !== 'cash') {
+                yield client.query(`UPDATE wallets SET balance = balance + $1, total_winnings = total_winnings + $1, updated_at = NOW() 
+                     WHERE user_id = $2`, [prize, item.user_id]);
+                yield client.query(`INSERT INTO wallet_transactions (wallet_id, type, amount, description, reference_id) 
+                     SELECT id, 'WIN', $1, $2, $3 FROM wallets WHERE user_id = $4`, [prize, `PREMIO: ${draw.lottery_type} ${draw.draw_time} (#${winning_number})`, drawId, item.user_id]);
+            }
+            yield client.query(`INSERT INTO winnings (bet_item_id, user_id, draw_id, amount) VALUES ($1, $2, $3, $4)`, [item.id, item.user_id, drawId, prize]);
+            yield client.query(`UPDATE bet_items SET status = 'WON', prize = $1 WHERE id = $2`, [prize, item.id]);
+            yield client.query(`UPDATE bets SET prize_amount = prize_amount + $1 WHERE id = $2`, [prize, item.bet_id]);
+        }
+        if (!isCorrection) {
+            yield client.query(`UPDATE bet_items SET status = 'LOST' 
+                 WHERE bet_id IN (SELECT id FROM bets WHERE draw_id = $1) AND number != $2`, [drawId, winning_number]);
+        }
         yield client.query('COMMIT');
-        res.json({ message: 'Draw cancelled successfully and all bets refunded.', refundedBets: betsToRefund.rows.length });
+        let message = '';
+        if (isCorrection) {
+            message = `✅ Número CORREGIDO a ${winning_number}. Premios recalculados.`;
+        }
+        else if (fueraDeTiempo) {
+            message = `✅ Número ganador ${winning_number} registrado FUERA DE HORARIO (con contraseña). Premios pagados.`;
+        }
+        else {
+            message = `✅ Número ganador ${winning_number} registrado. Premios pagados.`;
+        }
+        res.json({
+            message,
+            winners: winningBets.rows.length,
+            is_correction: isCorrection,
+            fuera_de_tiempo: fueraDeTiempo
+        });
+    }
+    catch (error) {
+        yield client.query('ROLLBACK');
+        console.error('Error setting winning number:', error);
+        res.status(500).json({ error: error.message });
+    }
+    finally {
+        client.release();
+    }
+});
+exports.setWinningNumber = setWinningNumber;
+const cancelDraw = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    const { drawId } = req.params;
+    const client = yield db_1.pool.connect();
+    try {
+        yield client.query('BEGIN');
+        const drawRes = yield client.query(`SELECT status FROM draws WHERE id = $1 FOR UPDATE`, [drawId]);
+        if (drawRes.rows.length === 0)
+            throw new Error('Draw not found');
+        if (drawRes.rows[0].status === 'FINISHED')
+            throw new Error('Cannot cancel a finished draw');
+        yield client.query(`UPDATE draws SET status = 'CANCELLED', updated_at = NOW() WHERE id = $1`, [drawId]);
+        const bets = yield client.query(`SELECT id, user_id, total_amount, bonus_amount FROM bets WHERE draw_id = $1 AND status = 'ACTIVE'`, [drawId]);
+        for (const bet of bets.rows) {
+            const bonusRefund = Number(bet.bonus_amount);
+            const balanceRefund = Number(bet.total_amount) - bonusRefund;
+            yield client.query(`UPDATE wallets SET balance = balance + $1, bonus_balance = bonus_balance + $2 WHERE user_id = $3`, [balanceRefund, bonusRefund, bet.user_id]);
+            yield client.query(`UPDATE bets SET status = 'CANCELLED' WHERE id = $1`, [bet.id]);
+            yield client.query(`INSERT INTO wallet_transactions (wallet_id, type, amount, description, reference_id) 
+                 SELECT id, 'REFUND', $1, 'Sorteo Cancelado - Reembolso', $2 FROM wallets WHERE user_id = $3`, [bet.total_amount, drawId, bet.user_id]);
+        }
+        yield client.query('COMMIT');
+        res.json({ message: 'Sorteo cancelado y apuestas devueltas.', total_refunded: bets.rows.length });
     }
     catch (error) {
         yield client.query('ROLLBACK');
         console.error('Error cancelling draw:', error);
-        res.status(500).json({ error: 'Internal server error while cancelling draw.' });
+        res.status(500).json({ error: error.message });
     }
     finally {
         client.release();
     }
 });
 exports.cancelDraw = cancelDraw;
+const getSuggestedResults = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    try {
+        const { drawId } = req.query;
+        if (!drawId) {
+            return res.json({ number: null, message: 'Se requiere drawId' });
+        }
+        const draw = yield db_1.pool.query(`SELECT lottery_type, draw_time, draw_date FROM draws WHERE id = $1`, [drawId]);
+        if (draw.rows.length === 0) {
+            return res.json({ number: null, message: 'Sorteo no encontrado' });
+        }
+        const { lottery_type, draw_time, draw_date } = draw.rows[0];
+        const result = yield scraper_service_1.ScraperService.getSuggestedResults(draw_time, draw_date, lottery_type);
+        res.json(result);
+    }
+    catch (error) {
+        console.error('[SUGGESTIONS] Error:', error);
+        res.json({ number: null, message: 'No se pudieron obtener sugerencias' });
+    }
+});
+exports.getSuggestedResults = getSuggestedResults;
+const liquidateDraw = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    const { draw_id } = req.body;
+    const client = yield db_1.pool.connect();
+    try {
+        yield client.query('BEGIN');
+        const drawRes = yield client.query(`SELECT * FROM draws WHERE id = $1 FOR UPDATE`, [draw_id]);
+        if (drawRes.rows.length === 0) {
+            throw new Error('Sorteo no encontrado');
+        }
+        const draw = drawRes.rows[0];
+        if (!draw.winning_number) {
+            throw new Error('El sorteo no tiene número ganador');
+        }
+        if (draw.is_settled) {
+            throw new Error('El sorteo ya fue liquidado');
+        }
+        yield client.query(`UPDATE draws SET is_settled = true, settled_at = NOW(), updated_at = NOW() WHERE id = $1`, [draw_id]);
+        yield client.query('COMMIT');
+        res.json({ message: 'Sorteo liquidado correctamente' });
+    }
+    catch (error) {
+        yield client.query('ROLLBACK');
+        console.error('Error liquidating draw:', error);
+        res.status(500).json({ error: error.message });
+    }
+    finally {
+        client.release();
+    }
+});
+exports.liquidateDraw = liquidateDraw;

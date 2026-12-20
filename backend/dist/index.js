@@ -13,18 +13,20 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.redisClient = exports.pool = void 0;
+const dotenv_1 = __importDefault(require("dotenv"));
+dotenv_1.default.config(); // 🔥 CRÍTICO: debe ser lo primero antes de cualquier otro import
+const announcement_route_1 = __importDefault(require("./routes/announcement.route"));
+const promotion_route_1 = __importDefault(require("./routes/promotion.route"));
+const seller_route_1 = __importDefault(require("./routes/seller.route"));
 const migrate_1 = require("./database/migrate");
 const express_1 = __importDefault(require("express"));
 const cors_1 = __importDefault(require("cors"));
-const dotenv_1 = __importDefault(require("dotenv"));
 const http_1 = require("http");
 const socket_io_1 = require("socket.io");
 const cron_service_1 = require("./services/cron.service");
-dotenv_1.default.config();
 process.env.TZ = 'America/Costa_Rica';
 console.log('🔧 [1] Dotenv configurado');
 const app = (0, express_1.default)();
-// 🔥 Puerto dinámico para Render y fallback 4000 local
 const PORT = process.env.PORT || 4000;
 console.log(`🔧 [2] Puerto configurado: ${PORT}`);
 console.log('🔧 [3] Creando servidor HTTP...');
@@ -32,13 +34,11 @@ const httpServer = (0, http_1.createServer)(app);
 const io = new socket_io_1.Server(httpServer, { cors: { origin: '*' } });
 app.set('io', io);
 console.log('🔧 [4] Servidor HTTP y Socket.io creados');
-// Socket.io
 io.on('connection', (socket) => {
     console.log('Client connected:', socket.id);
     socket.on('disconnect', () => console.log('Client disconnected:', socket.id));
 });
 console.log('🔧 [5] Configurando middleware...');
-// Middleware de CORS dinámico para Vercel y Render
 const allowedOrigins = [
     'http://localhost:3000',
     'https://tiempos.vercel.app',
@@ -60,7 +60,6 @@ app.use((0, cors_1.default)({
 app.use(express_1.default.json({ limit: '50mb' }));
 app.use(express_1.default.urlencoded({ extended: true, limit: '50mb' }));
 console.log('🔧 [6] Middleware configurado');
-// Rutas base
 app.get('/', (req, res) => {
     res.json({
         message: 'Welcome to Tiempos Pro API',
@@ -69,14 +68,20 @@ app.get('/', (req, res) => {
     });
 });
 console.log('🔧 [7] Cargando rutas...');
-// Routes
+// 🔥 IMPORTAR TODAS LAS RUTAS
 const auth_route_1 = __importDefault(require("./routes/auth.route"));
 const wallet_route_1 = __importDefault(require("./routes/wallet.route"));
 const bet_route_1 = __importDefault(require("./routes/bet.route"));
 const draw_route_1 = __importDefault(require("./routes/draw.route"));
 const whatsapp_route_1 = __importDefault(require("./routes/whatsapp.route"));
 const admin_route_1 = __importDefault(require("./routes/admin.route"));
+const admin_reports_route_1 = __importDefault(require("./routes/admin.reports.route"));
 const user_route_1 = __importDefault(require("./routes/user.route"));
+const payment_route_1 = __importDefault(require("./routes/payment.route"));
+const webhook_route_1 = __importDefault(require("./routes/webhook.route"));
+// 🔥 REGISTRAR RUTAS
+app.use('/api/webhook', webhook_route_1.default);
+app.use('/api/payment-methods', payment_route_1.default);
 app.use('/api/auth', auth_route_1.default);
 app.use('/api/wallet', wallet_route_1.default);
 app.use('/api/user', user_route_1.default);
@@ -84,16 +89,32 @@ app.use('/api/bets', bet_route_1.default);
 app.use('/api/draws', draw_route_1.default);
 app.use('/api/whatsapp', whatsapp_route_1.default);
 app.use('/api/admin', admin_route_1.default);
+app.use('/api/admin/reports', admin_reports_route_1.default);
+app.use('/api/announcements', announcement_route_1.default);
+app.use('/api/admin/promotions', promotion_route_1.default);
+app.use('/api/seller', seller_route_1.default);
+// 🔥 LOG DE VERIFICACIÓN DE RUTAS
+console.log('✅ [RUTAS REGISTRADAS]');
+console.log('   - /api/auth');
+console.log('   - /api/wallet');
+console.log('   - /api/user');
+console.log('   - /api/bets');
+console.log('   - /api/draws');
+console.log('   - /api/whatsapp');
+console.log('   - /api/admin');
+console.log('   - /api/admin/reports');
+console.log('   - /api/payment-methods');
+console.log('   - /api/announcements');
+console.log('   - /api/admin/promotions');
+console.log('   - /api/seller');
+console.log('   - /api/webhook');
 console.log('🔧 [8] Rutas cargadas');
-// PostgreSQL 🔥 CON SSL PARA RENDER
+// PostgreSQL
 console.log('🔧 [9] Configurando PostgreSQL...');
 const db_1 = require("./database/db");
 Object.defineProperty(exports, "pool", { enumerable: true, get: function () { return db_1.pool; } });
 console.log('🔧 [10] PostgreSQL configurado');
-// ⚠️ REDIS DESHABILITADO - exportamos null para compatibilidad
 exports.redisClient = null;
-const isRedisEnabled = false;
-// Health check (sin Redis)
 app.get('/health', (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
         const dbRes = yield db_1.pool.query('SELECT NOW()');
@@ -107,8 +128,18 @@ app.get('/health', (req, res) => __awaiter(void 0, void 0, void 0, function* () 
         res.status(500).json({ error: 'System unhealthy' });
     }
 }));
+// 🔥 ENDPOINT PARA OBTENER LA HORA EXACTA DE COSTA RICA
+app.get('/api/time', (req, res) => {
+    const now = new Date();
+    const timeZone = 'America/Costa_Rica';
+    res.json({
+        serverTime: now.toISOString(),
+        costaRicaDate: now.toLocaleDateString('en-CA', { timeZone }),
+        costaRicaTime: now.toLocaleTimeString('en-GB', { timeZone, hour12: false }),
+        timezone: timeZone
+    });
+});
 console.log('🔧 [13] Health check configurado');
-// Start server
 const startServer = () => __awaiter(void 0, void 0, void 0, function* () {
     console.log('🚀 [14] Iniciando servidor...');
     try {
@@ -137,7 +168,6 @@ const startServer = () => __awaiter(void 0, void 0, void 0, function* () {
             console.error('❌ CRITICAL: Database connection failed:', dbErr.message);
         }
         console.log(`🌐 [18] Iniciando servidor HTTP en puerto ${PORT}...`);
-        // 🔥 CORRECCIÓN: listen solo con puerto (bind automático a 0.0.0.0)
         httpServer.listen(PORT, () => {
             console.log(`✅ [server]: Server is running on port ${PORT}`);
         });
