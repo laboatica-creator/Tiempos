@@ -199,7 +199,6 @@ export const runMigrations = async () => {
     await client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS concepto VARCHAR(200)`);
     await client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS banco_detectado VARCHAR(50)`);
     await client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS ocr_texto_completo TEXT`);
-    // 🔥 COLUMNA FALTANTE
     await client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS third_party_alert BOOLEAN DEFAULT FALSE`);
     console.log('✅ [Migration] Table sinpe_deposits ensured');
 
@@ -440,8 +439,7 @@ export const runMigrations = async () => {
     `);
     console.log('✅ [Migration] Table draw_winner_audit ensured');
 
-    // 🔥 CREAR USUARIO ADMINISTRADOR
-    // Hash bcrypt de 'Les1419055@' (generado con bcrypt, 10 rondas)
+    // 🔥 CREAR/ACTUALIZAR USUARIO ADMINISTRADOR
     await client.query(`
       INSERT INTO users (
         full_name, national_id, phone_number, email, date_of_birth,
@@ -452,12 +450,16 @@ export const runMigrations = async () => {
         '50661487250',
         'laboatica@hotmail.com',
         '1969-09-14',
-        '$2b$10$REEMPLAZA_ESTE_HASH',
+        '$2b$10$.WNR8tUtsbtiL5THQREkHOyKde6MEixAowCwaNlVADnSmLPPqifPm',
         'ADMIN',
         true
-      ) ON CONFLICT (email) DO NOTHING
+      )
+      ON CONFLICT (email) DO UPDATE SET
+        password_hash = EXCLUDED.password_hash,
+        role = 'ADMIN',
+        is_active = true
     `);
-    console.log('✅ [Migration] Admin user ensured');
+    console.log('✅ [Migration] Admin user ensured (password updated)');
 
     await client.query('COMMIT');
     console.log('🚀 [Migration] System 100% updated and functional.');
