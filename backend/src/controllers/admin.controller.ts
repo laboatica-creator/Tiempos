@@ -6,36 +6,81 @@ export const getDashboardStats = async (req: AuthRequest, res: Response) => {
     try {
         const role = req.user?.role;
         const userId = req.user?.id;
+        // "Hoy" en Costa Rica (en-CA devuelve YYYY-MM-DD)
         const timeZone = 'America/Costa_Rica';
-        const today = new Date().toLocaleDateString('en-CA', { timeZone }); 
+        const today = new Date().toLocaleDateString('en-CA', { timeZone });
 
-        let salesQuery = `SELECT SUM(total_amount) as total FROM bets WHERE created_at::date = $1 AND status != 'CANCELLED'`;
-        let winQuery = `SELECT SUM(amount) as total FROM winnings WHERE created_at::date = $1`;
+        // Filtramos usando AT TIME ZONE para que el ::date coincida con la fecha en Costa Rica
+        let salesQuery = `
+            SELECT SUM(total_amount) as total
+            FROM bets
+            WHERE (created_at AT TIME ZONE 'UTC' AT TIME ZONE $2)::date = $1
+              AND status != 'CANCELLED'
+        `;
+        let winQuery = `
+            SELECT SUM(amount) as total
+            FROM winnings
+            WHERE (created_at AT TIME ZONE 'UTC' AT TIME ZONE $2)::date = $1
+        `;
         let userQuery = `SELECT COUNT(*) as total FROM users WHERE role = 'CUSTOMER'`;
         let sinpeQuery = `SELECT COUNT(*) as total FROM sinpe_deposits WHERE status = 'PENDING'`;
         let withdrawQuery = `SELECT COUNT(*) as total FROM withdrawal_requests WHERE status = 'PENDING'`;
+        // NUEVO: total de retiros aprobados (para mostrarlo al lado del contador de pendientes)
+        let withdrawApprovedTotalQuery = `SELECT COALESCE(SUM(amount), 0) as total FROM withdrawal_requests WHERE status = 'APPROVED'`;
 
-        const queryParams: any[] = [today];
+        const queryParams: any[] = [today, timeZone];
         const noParamQuery: any[] = [];
         const withdrawParams: any[] = [];
+        const approvedParams: any[] = [];
 
         if (role === 'FRANCHISE') {
-            salesQuery = `SELECT SUM(b.total_amount) as total FROM bets b JOIN users u ON b.user_id = u.id WHERE b.created_at::date = $1 AND u.franchise_id = $2 AND b.status != 'CANCELLED'`;
-            winQuery = `SELECT SUM(w.amount) as total FROM winnings w JOIN users u ON w.user_id = u.id WHERE w.created_at::date = $1 AND u.franchise_id = $2`;
+            salesQuery = `
+                SELECT SUM(b.total_amount) as total
+                FROM bets b
+                JOIN users u ON b.user_id = u.id
+                WHERE (b.created_at AT TIME ZONE 'UTC' AT TIME ZONE $2)::date = $1
+                  AND u.franchise_id = $3
+                  AND b.status != 'CANCELLED'
+            `;
+            winQuery = `
+                SELECT SUM(w.amount) as total
+                FROM winnings w
+                JOIN users u ON w.user_id = u.id
+                WHERE (w.created_at AT TIME ZONE 'UTC' AT TIME ZONE $2)::date = $1
+                  AND u.franchise_id = $3
+            `;
             userQuery = `SELECT COUNT(*) as total FROM users WHERE role = 'CUSTOMER' AND franchise_id = $1`;
-            sinpeQuery = `SELECT COUNT(*) as total FROM sinpe_deposits sd JOIN users u ON sd.user_id = u.id WHERE sd.status = 'PENDING' AND u.franchise_id = $1`;
-            withdrawQuery = `SELECT COUNT(*) as total FROM withdrawal_requests wr JOIN users u ON wr.user_id = u.id WHERE wr.status = 'PENDING' AND u.franchise_id = $1`;
-            queryParams.push(userId);
-            noParamQuery.push(userId);
-            withdrawParams.push(userId);
+            sinpeQuery = `
+                SELECT COUNT(*) as total
+                FROM sinpe_deposits sd
+                JOIN users u ON sd.user_id = u.id
+                WHERE sd.status = 'PENDING' AND u.franchise_id = $1
+            `;
+            withdrawQuery = `
+                SELECT COUNT(*) as total
+                FROM withdrawal_requests wr
+                JOIN users u ON wr.user_id = u.id
+                WHERE wr.status = 'PENDING' AND u.franchise_id = $1
+            `;
+            withdrawApprovedTotalQuery = `
+                SELECT COALESCE(SUM(wr.amount), 0) as total
+                FROM withdrawal_requests wr
+                JOIN users u ON wr.user_id = u.id
+                WHERE wr.status = 'APPROVED' AND u.franchise_id = $1
+            `;
+            queryParams.push(userId);       // $3 para sales/win
+            noParamQuery.push(userId);      // $1 para users/sinpe
+            withdrawParams.push(userId);    // $1 para withdraw pending
+            approvedParams.push(userId);    // $1 para approved total
         }
 
-        const [salesRes, winningsRes, usersRes, pendingSinpe, pendingWithdrawals] = await Promise.all([
+        const [salesRes, winningsRes, usersRes, pendingSinpe, pendingWithdrawals, approvedWithdrawalsRes] = await Promise.all([
             pool.query(salesQuery, queryParams),
             pool.query(winQuery, queryParams),
             pool.query(userQuery, noParamQuery),
             pool.query(sinpeQuery, noParamQuery),
-            pool.query(withdrawQuery, withdrawParams)
+            pool.query(withdrawQuery, withdrawParams),
+            pool.query(withdrawApprovedTotalQuery, approvedParams),
         ]);
 
         res.json({
@@ -43,7 +88,9 @@ export const getDashboardStats = async (req: AuthRequest, res: Response) => {
             todayWinnings: parseFloat(winningsRes.rows[0].total || 0),
             totalUsers: parseInt(usersRes.rows[0].total || 0),
             pendingSinpe: parseInt(pendingSinpe.rows[0].total || 0),
-            pendingWithdrawals: parseInt(pendingWithdrawals.rows[0].total || 0)
+            pendingWithdrawals: parseInt(pendingWithdrawals.rows[0].total || 0),
+            // NUEVO CAMPO: monto total de retiros ya aprobados
+            approvedWithdrawalsTotal: parseFloat(approvedWithdrawalsRes.rows[0].total || 0),
         });
     } catch (error) {
         console.error('Error fetching admin stats:', error);
