@@ -26,9 +26,34 @@ export default function Results() {
         }
     };
 
-    // Filtered results based on date
+    // 🔥 Formatea una fecha (draw_date) a YYYY-MM-DD en zona Costa Rica
+    // Evita el desfase de "un día menos" cuando el backend manda medianoche UTC.
+    const toCRDateString = (value: any): string => {
+        if (!value) return '';
+        // Si ya viene como 'YYYY-MM-DD' string puro, devolverlo tal cual
+        if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+            return value;
+        }
+        const d = new Date(value);
+        if (isNaN(d.getTime())) return '';
+        return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Costa_Rica' }).format(d);
+    };
+
+    // 🔥 Formatea la fecha para MOSTRAR (dd/mm/aaaa) siempre en hora Costa Rica
+    const formatDisplayDate = (value: any): string => {
+        if (!value) return '';
+        if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+            const [y, m, d] = value.split('-').map(Number);
+            return new Date(y, m - 1, d).toLocaleDateString('es-CR');
+        }
+        const d = new Date(value);
+        if (isNaN(d.getTime())) return '';
+        return new Intl.DateTimeFormat('es-CR', { timeZone: 'America/Costa_Rica' }).format(d);
+    };
+
+    // Filtered results based on date (compara fecha CR contra fecha CR)
     const filteredResults = results.filter(r => {
-        const rDate = r.draw_date.split('T')[0];
+        const rDate = toCRDateString(r.draw_date);
         return rDate === filterDate;
     });
 
@@ -70,7 +95,7 @@ export default function Results() {
                                     <h3 className={`text-2xl font-black ${result.lottery_type === 'TICA' ? 'text-emerald-400' : 'text-blue-400'}`}>
                                         {result.lottery_type}
                                     </h3>
-                                    <p className="text-sm text-gray-400 font-bold uppercase tracking-tight">{new Date(result.draw_date).toLocaleDateString()} • {result.draw_time}</p>
+                                    <p className="text-sm text-gray-400 font-bold uppercase tracking-tight">{formatDisplayDate(result.draw_date)} • {result.draw_time}</p>
                                 </div>
                                 <div className={`w-20 h-20 flex items-center justify-center rounded-2xl text-4xl font-black ${
                                     isUpcoming 
