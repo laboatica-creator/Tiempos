@@ -38,7 +38,7 @@ export const runMigrations = async () => {
     }
 
     // 3. Tables and Columns
-    
+
     // USERS
     await client.query(`
       CREATE TABLE IF NOT EXISTS users (
@@ -104,6 +104,13 @@ export const runMigrations = async () => {
     await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS max_exposure_limit DECIMAL(15, 2) DEFAULT 50000.00`);
     await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS min_bet DECIMAL(12, 2) DEFAULT 100.00`);
     await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS max_bet DECIMAL(12, 2) DEFAULT 20000.00`);
+    // 🔥 NUEVAS COLUMNAS AGREGADAS
+    await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS is_settled BOOLEAN DEFAULT FALSE`);
+    await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS settled_at TIMESTAMP`);
+    await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS winner_set_by UUID REFERENCES users(id)`);
+    await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS winner_set_at TIMESTAMP`);
+    await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS winner_modified_by UUID REFERENCES users(id)`);
+    await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS winner_modified_at TIMESTAMP`);
     console.log('✅ [Migration] Table draws ensured');
 
     // BETS
@@ -186,12 +193,15 @@ export const runMigrations = async () => {
     `);
     await client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS bank_name VARCHAR(100) NULL`);
     await client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS processed_at TIMESTAMP WITH TIME ZONE NULL`);
+    // 🔥 NUEVAS COLUMNAS AGREGADAS
+    await client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS telefono_emisor VARCHAR(20)`);
+    await client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS telefono_receptor VARCHAR(20)`);
+    await client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS nombre_emisor VARCHAR(100)`);
+    await client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS nombre_receptor VARCHAR(100)`);
+    await client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS concepto VARCHAR(200)`);
+    await client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS banco_detectado VARCHAR(50)`);
+    await client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS ocr_texto_completo TEXT`);
     console.log('✅ [Migration] Table sinpe_deposits ensured');
-
-    // ... (siguiente contenido del archivo original)
-    // He omitido el resto por brevedad en este paso, pero lo mantendré íntegro en la edición final manual si fuera necesario.
-    // Para simplificar esta acción de edición masiva, solo reemplazaré hasta donde termina bet_items.
-
 
     // WITHDRAWAL REQUESTS
     await client.query(`
@@ -319,7 +329,7 @@ export const runMigrations = async () => {
     await client.query(`ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT true`);
     await client.query(`ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS type VARCHAR(20) DEFAULT 'SINPE'`);
     await client.query(`ALTER TABLE payment_methods ALTER COLUMN user_id DROP NOT NULL`);
-    
+
     await client.query(`
       INSERT INTO payment_methods (bank_name, phone_number, type) VALUES
       ('Banco Nacional', '1234-5678', 'SINPE'),
@@ -345,7 +355,7 @@ export const runMigrations = async () => {
     `);
     console.log('✅ [Migration] Table cards ensured');
 
-    // ANNOUNCEMENTS (corregido: sin start_date y end_date)
+    // ANNOUNCEMENTS
     await client.query(`
       CREATE TABLE IF NOT EXISTS announcements (
         id SERIAL PRIMARY KEY,
@@ -359,7 +369,7 @@ export const runMigrations = async () => {
     `);
     console.log('✅ [Migration] Table announcements ensured');
 
-    // PROMOTIONS (corregido: sin start_date y end_date)
+    // PROMOTIONS
     await client.query(`
       CREATE TABLE IF NOT EXISTS promotions (
         id SERIAL PRIMARY KEY,
@@ -415,6 +425,20 @@ export const runMigrations = async () => {
       )
     `);
     console.log('✅ [Migration] Table wallet_transactions ensured');
+
+    // 🔥 DRAW WINNER AUDIT (NUEVA TABLA)
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS draw_winner_audit (
+        id SERIAL PRIMARY KEY,
+        draw_id UUID REFERENCES draws(id),
+        old_winning_number VARCHAR(2),
+        new_winning_number VARCHAR(2),
+        changed_by UUID REFERENCES users(id),
+        changed_at TIMESTAMP DEFAULT NOW(),
+        reason TEXT
+      )
+    `);
+    console.log('✅ [Migration] Table draw_winner_audit ensured');
 
     await client.query('COMMIT');
     console.log('🚀 [Migration] System 100% updated and functional.');
