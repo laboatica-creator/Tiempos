@@ -21,15 +21,16 @@ interface CartItem {
 
 const BET_AMOUNTS = [200, 500, 1000, 5000];
 
-// 🔥 NUEVO: etiqueta visible para el tipo de lotería (PANAMA -> PANAMEÑA)
+// 🔥 Etiqueta visible para el tipo de lotería
 const lotteryLabel = (type: string) => {
     if (type === 'PANAMA') return 'PANAMEÑA';
+    if (type === 'DOMINICANA') return 'DOMINICANA';
     return type;
 };
 
 export default function BettingPage() {
     const [draws, setDraws] = useState<Draw[]>([]);
-    const [selectedLottery, setSelectedLottery] = useState<'TICA' | 'NICA' | 'PANAMA'>('TICA');
+    const [selectedLottery, setSelectedLottery] = useState<'TICA' | 'NICA' | 'PANAMA' | 'DOMINICANA'>('TICA');
     const [selectedDraw, setSelectedDraw] = useState<Draw | null>(null);
     const [selectedNumbers, setSelectedNumbers] = useState<Set<string>>(new Set());
     const [selectedAmount, setSelectedAmount] = useState<number>(200);
@@ -255,11 +256,11 @@ export default function BettingPage() {
                     </div>
                 </div>
 
-                {/* 🔥 Botones TICA / NICA / PANAMEÑA — 3 columnas en escritorio y móvil */}
-                <div className="grid grid-cols-3 gap-2 md:gap-4 mb-6">
+                {/* 🔥 Botones TICA / NICA / PANAMEÑA / DOMINICANA — 2x2 en móvil, 4 columnas en escritorio */}
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-2 md:gap-3 mb-6">
                     <button
                         onClick={() => setSelectedLottery('TICA')}
-                        className={`py-3 md:py-4 rounded-2xl font-black text-sm md:text-xl uppercase transition-all ${
+                        className={`py-3 md:py-4 rounded-2xl font-black text-xs md:text-base uppercase transition-all ${
                             selectedLottery === 'TICA'
                                 ? 'bg-gradient-to-r from-emerald-600 to-emerald-500 text-white shadow-lg'
                                 : 'bg-white/5 text-gray-400 border border-white/10'
@@ -269,7 +270,7 @@ export default function BettingPage() {
                     </button>
                     <button
                         onClick={() => setSelectedLottery('NICA')}
-                        className={`py-3 md:py-4 rounded-2xl font-black text-sm md:text-xl uppercase transition-all ${
+                        className={`py-3 md:py-4 rounded-2xl font-black text-xs md:text-base uppercase transition-all ${
                             selectedLottery === 'NICA'
                                 ? 'bg-gradient-to-r from-emerald-600 to-emerald-500 text-white shadow-lg'
                                 : 'bg-white/5 text-gray-400 border border-white/10'
@@ -279,13 +280,23 @@ export default function BettingPage() {
                     </button>
                     <button
                         onClick={() => setSelectedLottery('PANAMA')}
-                        className={`py-3 md:py-4 rounded-2xl font-black text-sm md:text-xl uppercase transition-all ${
+                        className={`py-3 md:py-4 rounded-2xl font-black text-xs md:text-base uppercase transition-all ${
                             selectedLottery === 'PANAMA'
                                 ? 'bg-gradient-to-r from-emerald-600 to-emerald-500 text-white shadow-lg'
                                 : 'bg-white/5 text-gray-400 border border-white/10'
                         }`}
                     >
                         🌴 PANAMEÑA
+                    </button>
+                    <button
+                        onClick={() => setSelectedLottery('DOMINICANA')}
+                        className={`py-3 md:py-4 rounded-2xl font-black text-xs md:text-base uppercase transition-all ${
+                            selectedLottery === 'DOMINICANA'
+                                ? 'bg-gradient-to-r from-emerald-600 to-emerald-500 text-white shadow-lg'
+                                : 'bg-white/5 text-gray-400 border border-white/10'
+                        }`}
+                    >
+                        🇩🇴 DOMINICANA
                     </button>
                 </div>
 
@@ -369,7 +380,7 @@ export default function BettingPage() {
                             </div>
                         </div>
 
-                        {/* Parrilla de números 00-99 (7 columnas) - NÚMEROS MÁS GRANDES */}
+                        {/* Parrilla de números 00-99 (7 columnas) */}
                         <div className="bg-white/5 border border-white/10 rounded-2xl p-4 mb-6">
                             <div className="flex justify-between items-center mb-4">
                                 <h2 className="text-white font-black uppercase text-sm">Selecciona números (00-99)</h2>

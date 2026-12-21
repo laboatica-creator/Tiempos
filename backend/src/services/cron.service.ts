@@ -3,8 +3,13 @@ import { pool } from '../database/db';
 
 const TICA_TIMES = ['13:00:00', '16:00:00', '19:30:00'];
 const NICA_TIMES = ['12:00:00', '15:00:00', '18:00:00', '21:00:00'];
-// 🔥 NUEVO: PANAMEÑA solo miércoles (3) y domingo (0) a las 13:00
+// 🔥 PANAMEÑA: solo miércoles (3) y domingo (0) a las 13:00
 const PANAMA_TIMES = ['13:00:00'];
+// 🔥 DOMINICANA:
+//   - Lunes a sábado: 12:30 y 18:30
+//   - Domingo: 12:30 y 15:30
+const DOMINICANA_TIMES_WEEK = ['12:30:00', '18:30:00'];
+const DOMINICANA_TIMES_SUNDAY = ['12:30:00', '15:30:00'];
 const CTZ = 'America/Costa_Rica';
 
 export const generateDrawsForNextDays = async (days: number = 7) => {
@@ -31,6 +36,19 @@ export const generateDrawsForNextDays = async (days: number = 7) => {
         if (dayOfWeek === 0 || dayOfWeek === 3) {
             for (const time of PANAMA_TIMES) {
                 await createIfNotExists('PANAMA', dateStr, time);
+            }
+        }
+
+        // 🔥 DOMINICANA: todos los días (lunes a sábado con 2 horarios, domingo con 2 horarios distintos)
+        if (dayOfWeek === 0) {
+            // Domingo: 12:30 y 15:30
+            for (const time of DOMINICANA_TIMES_SUNDAY) {
+                await createIfNotExists('DOMINICANA', dateStr, time);
+            }
+        } else {
+            // Lunes a sábado: 12:30 y 18:30
+            for (const time of DOMINICANA_TIMES_WEEK) {
+                await createIfNotExists('DOMINICANA', dateStr, time);
             }
         }
     }
