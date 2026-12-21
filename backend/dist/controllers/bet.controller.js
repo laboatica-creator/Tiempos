@@ -17,11 +17,9 @@ const PAYOUT_MULTIPLIER = 90;
 // Helper para parsear fechas de forma segura (Fix Error 3)
 const getDrawClosingTime = (drawDate, drawTime) => {
     try {
-        // drawDate puede venir como objeto Date o string YYYY-MM-DD
         const dateStr = drawDate instanceof Date ? drawDate.toISOString().split('T')[0] : drawDate.toString();
         const [year, month, day] = dateStr.split('-').map(Number);
         const [hour, minute] = drawTime.split(':').map(Number);
-        // Crear fecha en hora local del servidor (asumimos configura para CR o UTC)
         const drawDateTime = new Date(year, month - 1, day, hour, minute, 0);
         return new Date(drawDateTime.getTime() - 20 * 60 * 1000);
     }
@@ -45,7 +43,6 @@ const placeBet = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
         if (drawRes.rows.length === 0)
             throw new Error('Sorteo no encontrado.');
         const draw = drawRes.rows[0];
-        // 🔥 FIX Error 3: Cálculo robusto del cierre
         const closeTime = getDrawClosingTime(draw.draw_date, draw.draw_time);
         const now = new Date();
         if (now > closeTime) {
@@ -60,7 +57,6 @@ const placeBet = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
             if (b.amount < 100)
                 throw new Error('Monto mínimo ₡100');
             totalAmount += b.amount;
-            // Riesgo Máximo
             const exposureRes = yield client.query(`SELECT current_exposure, max_exposure, is_closed FROM draw_exposure WHERE draw_id = $1 AND number = $2 FOR UPDATE`, [draw_id, b.number]);
             if (exposureRes.rows.length > 0) {
                 const exp = exposureRes.rows[0];
@@ -106,7 +102,9 @@ const getUserBets = (req, res) => __awaiter(void 0, void 0, void 0, function* ()
     try {
         const userId = (_a = req.user) === null || _a === void 0 ? void 0 : _a.id;
         const { date } = req.query;
-        // 🔥 FIX Error 2: Filtro de fecha más flexible para evitar problemas de UTC
+        // 🔥 FIX: Usamos la zona horaria de Costa Rica para comparar la fecha
+        // (antes usaba b.created_at::date que dependía de UTC/sesión y fallaba
+        // para apuestas hechas por la tarde/noche hora CR).
         let query = `
             SELECT b.*, d.lottery_type, d.draw_date, d.draw_time,
             (SELECT json_agg(bi.*) FROM bet_items bi WHERE bi.bet_id = b.id) as items
@@ -116,8 +114,7 @@ const getUserBets = (req, res) => __awaiter(void 0, void 0, void 0, function* ()
         `;
         const params = [userId];
         if (date) {
-            // Usamos un rango de 24h para la fecha solicitada para capturar apuestas en borde de zona horaria
-            query += ` AND b.created_at::date = $2`;
+            query += ` AND (b.created_at AT TIME ZONE 'America/Costa_Rica')::date = $2`;
             params.push(date);
         }
         query += ` ORDER BY b.created_at DESC LIMIT 50`;
@@ -125,6 +122,7 @@ const getUserBets = (req, res) => __awaiter(void 0, void 0, void 0, function* ()
         res.json(result.rows);
     }
     catch (error) {
+        console.error('Error fetching user bets:', error);
         res.status(500).json({ error: 'Error al obtener historial' });
     }
 });

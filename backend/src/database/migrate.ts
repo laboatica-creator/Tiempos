@@ -13,7 +13,6 @@ export const runMigrations = async () => {
     await pool.query(`ALTER TYPE lottery_type ADD VALUE IF NOT EXISTS 'DOMINICANA'`);
     console.log('✅ [Migration] Enum lottery_type: PANAMA y DOMINICANA asegurados');
   } catch (e: any) {
-    // Si el tipo aún no existe, más abajo se creará con todos los valores.
     console.log('ℹ️ [Migration] lottery_type aún no existe (se creará más abajo con todos los valores)');
   }
 
@@ -28,7 +27,7 @@ export const runMigrations = async () => {
 
     // 2. Enum Types
     const types = [
-      { name: 'user_role', values: ["'CUSTOMER'", "'AGENT'", "'FRANCHISE'", "'ADMIN'", "'SELLER'"] },
+      { name: 'user_role', values: ["'CUSTOMER'", "'AGENT'", "'FRANCHISE'", "'ADMIN'", "'SELLER'", "'OWNER'"] },
       { name: 'lottery_type', values: ["'TICA'", "'NICA'", "'PANAMA'", "'DOMINICANA'"] },
       { name: 'draw_status', values: ["'OPEN'", "'CLOSED'", "'FINISHED'", "'CANCELLED'"] },
       { name: 'tx_type', values: ["'DEPOSIT'", "'BET'", "'WIN'", "'WITHDRAW'", "'COMMISSION'", "'REFUND'", "'BONUS'"] }
@@ -449,6 +448,110 @@ export const runMigrations = async () => {
       )
     `);
     console.log('✅ [Migration] Table draw_winner_audit ensured');
+
+    // ============================================================
+    // 🔥 MULTI-TENANT (Fase 1): TABLAS NUEVAS
+    // ============================================================
+
+    // OWNERS — perfil comercial del dueño (se liga a un user con role='OWNER')
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS owners (
+        id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+        user_id UUID UNIQUE NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        business_name VARCHAR(255) NOT NULL,
+        slug VARCHAR(100) UNIQUE NOT NULL,
+        is_active BOOLEAN DEFAULT TRUE,
+        is_blocked BOOLEAN DEFAULT FALSE,
+        blocked_reason TEXT,
+        blocked_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+    console.log('✅ [Migration] Table owners ensured');
+
+    // OWNER SETTINGS — configuración por dueño
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS owner_settings (
+        owner_id UUID PRIMARY KEY REFERENCES owners(id) ON DELETE CASCADE,
+        payout_percentage DECIMAL(5,2) DEFAULT 90.00,
+        min_bet DECIMAL(12,2) DEFAULT 100.00,
+        max_bet_per_number DECIMAL(12,2) DEFAULT 20000.00,
+        max_exposure_per_draw DECIMAL(15,2) DEFAULT 50000.00,
+        close_minutes_before INTEGER DEFAULT 20,
+        enabled_lotteries JSONB DEFAULT '["TICA","NICA"]',
+        sinpe_numbers JSONB DEFAULT '[]',
+        whatsapp_support VARCHAR(30),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+    console.log('✅ [Migration] Table owner_settings ensured');
+
+    // DRAW NUMBER LIMITS — límite por número específico en un sorteo (por dueño)
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS draw_number_limits (
+        id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+        owner_id UUID NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+        draw_id UUID NOT NULL REFERENCES draws(id) ON DELETE CASCADE,
+        number VARCHAR(2) NOT NULL,
+        max_amount DECIMAL(15,2) NOT NULL,
+        current_amount DECIMAL(15,2) DEFAULT 0,
+        UNIQUE(owner_id, draw_id, number)
+      )
+    `);
+    console.log('✅ [Migration] Table draw_number_limits ensured');
+
+    // OWNER BILLING — estado de cuenta mensual para tu cobro
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS owner_billing (
+        id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+        owner_id UUID NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+        period_start DATE NOT NULL,
+        period_end DATE NOT NULL,
+        billing_date DATE NOT NULL,
+        due_date DATE NOT NULL,
+        total_sales DECIMAL(15,2) NOT NULL DEFAULT 0,
+        total_prizes DECIMAL(15,2) NOT NULL DEFAULT 0,
+        net_sales DECIMAL(15,2) NOT NULL DEFAULT 0,
+        commission_percentage DECIMAL(5,2) NOT NULL DEFAULT 1.00,
+        commission_amount DECIMAL(15,2) NOT NULL DEFAULT 0,
+        registered_players INTEGER NOT NULL DEFAULT 0,
+        per_player_fee DECIMAL(12,2) NOT NULL DEFAULT 100.00,
+        players_fee DECIMAL(15,2) NOT NULL DEFAULT 0,
+        total_to_pay DECIMAL(15,2) NOT NULL DEFAULT 0,
+        status VARCHAR(20) DEFAULT 'PENDING',
+        paid_at TIMESTAMPTZ,
+        paid_by UUID REFERENCES users(id),
+        notes TEXT,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+    console.log('✅ [Migration] Table owner_billing ensured');
+
+    // SYSTEM LIMITS — márgenes que TÚ controlas (los dueños no pueden salirse de aquí)
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS system_limits (
+        key VARCHAR(100) PRIMARY KEY,
+        value JSONB NOT NULL,
+        description TEXT,
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+    console.log('✅ [Migration] Table system_limits ensured');
+
+    // Valores iniciales de system_limits (solo si no existen)
+    await client.query(`
+      INSERT INTO system_limits (key, value, description) VALUES
+      ('payout_percentage', '{"min":70,"max":95}'::jsonb, 'Porcentaje de pago permitido por dueño'),
+      ('close_minutes_before', '{"min":5,"max":60}'::jsonb, 'Minutos de cierre antes del sorteo'),
+      ('min_bet', '{"min":100,"max":10000}'::jsonb, 'Monto mínimo de apuesta por número'),
+      ('max_bet_per_number', '{"min":1000,"max":100000}'::jsonb, 'Máximo por número por jugador'),
+      ('max_exposure_per_draw', '{"min":10000,"max":5000000}'::jsonb, 'Máxima exposición por sorteo'),
+      ('commission_percentage', '{"value":1.00}'::jsonb, 'Tu % de comisión sobre ventas brutas del dueño'),
+      ('per_player_fee', '{"value":100.00}'::jsonb, 'Monto fijo mensual por jugador registrado bajo el dueño')
+      ON CONFLICT (key) DO NOTHING
+    `);
+    console.log('✅ [Migration] system_limits initial values ensured');
 
     // 🔥 CREAR/ACTUALIZAR USUARIO ADMINISTRADOR CON PERMISOS
     await client.query(`

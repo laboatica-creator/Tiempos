@@ -16,6 +16,16 @@ const db_1 = require("./db");
  */
 const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
     console.log('🔄 [Migration] Starting comprehensive system migration...');
+    // 🔥 IMPORTANTE: ALTER TYPE ... ADD VALUE no puede ejecutarse dentro de una transacción.
+    // Lo ejecutamos ANTES de abrir el BEGIN, con try/catch para no romper si ya existe.
+    try {
+        yield db_1.pool.query(`ALTER TYPE lottery_type ADD VALUE IF NOT EXISTS 'PANAMA'`);
+        yield db_1.pool.query(`ALTER TYPE lottery_type ADD VALUE IF NOT EXISTS 'DOMINICANA'`);
+        console.log('✅ [Migration] Enum lottery_type: PANAMA y DOMINICANA asegurados');
+    }
+    catch (e) {
+        console.log('ℹ️ [Migration] lottery_type aún no existe (se creará más abajo con todos los valores)');
+    }
     const client = yield db_1.pool.connect();
     try {
         yield client.query('BEGIN');
@@ -24,8 +34,8 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
         yield client.query('CREATE EXTENSION IF NOT EXISTS "pgcrypto"');
         // 2. Enum Types
         const types = [
-            { name: 'user_role', values: ["'CUSTOMER'", "'AGENT'", "'FRANCHISE'", "'ADMIN'", "'SELLER'"] },
-            { name: 'lottery_type', values: ["'TICA'", "'NICA'"] },
+            { name: 'user_role', values: ["'CUSTOMER'", "'AGENT'", "'FRANCHISE'", "'ADMIN'", "'SELLER'", "'OWNER'"] },
+            { name: 'lottery_type', values: ["'TICA'", "'NICA'", "'PANAMA'", "'DOMINICANA'"] },
             { name: 'draw_status', values: ["'OPEN'", "'CLOSED'", "'FINISHED'", "'CANCELLED'"] },
             { name: 'tx_type', values: ["'DEPOSIT'", "'BET'", "'WIN'", "'WITHDRAW'", "'COMMISSION'", "'REFUND'", "'BONUS'"] }
         ];
@@ -108,6 +118,12 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS max_exposure_limit DECIMAL(15, 2) DEFAULT 50000.00`);
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS min_bet DECIMAL(12, 2) DEFAULT 100.00`);
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS max_bet DECIMAL(12, 2) DEFAULT 20000.00`);
+        yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS is_settled BOOLEAN DEFAULT FALSE`);
+        yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS settled_at TIMESTAMP`);
+        yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS winner_set_by UUID REFERENCES users(id)`);
+        yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS winner_set_at TIMESTAMP`);
+        yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS winner_modified_by UUID REFERENCES users(id)`);
+        yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS winner_modified_at TIMESTAMP`);
         console.log('✅ [Migration] Table draws ensured');
         // BETS
         yield client.query(`
@@ -186,10 +202,15 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
     `);
         yield client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS bank_name VARCHAR(100) NULL`);
         yield client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS processed_at TIMESTAMP WITH TIME ZONE NULL`);
+        yield client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS telefono_emisor VARCHAR(20)`);
+        yield client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS telefono_receptor VARCHAR(20)`);
+        yield client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS nombre_emisor VARCHAR(100)`);
+        yield client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS nombre_receptor VARCHAR(100)`);
+        yield client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS concepto VARCHAR(200)`);
+        yield client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS banco_detectado VARCHAR(50)`);
+        yield client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS ocr_texto_completo TEXT`);
+        yield client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS third_party_alert BOOLEAN DEFAULT FALSE`);
         console.log('✅ [Migration] Table sinpe_deposits ensured');
-        // ... (siguiente contenido del archivo original)
-        // He omitido el resto por brevedad en este paso, pero lo mantendré íntegro en la edición final manual si fuera necesario.
-        // Para simplificar esta acción de edición masiva, solo reemplazaré hasta donde termina bet_items.
         // WITHDRAWAL REQUESTS
         yield client.query(`
       CREATE TABLE IF NOT EXISTS withdrawal_requests (
@@ -331,7 +352,7 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
       )
     `);
         console.log('✅ [Migration] Table cards ensured');
-        // ANNOUNCEMENTS (corregido: sin start_date y end_date)
+        // ANNOUNCEMENTS
         yield client.query(`
       CREATE TABLE IF NOT EXISTS announcements (
         id SERIAL PRIMARY KEY,
@@ -344,7 +365,7 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
       )
     `);
         console.log('✅ [Migration] Table announcements ensured');
-        // PROMOTIONS (corregido: sin start_date y end_date)
+        // PROMOTIONS
         yield client.query(`
       CREATE TABLE IF NOT EXISTS promotions (
         id SERIAL PRIMARY KEY,
@@ -397,6 +418,139 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
       )
     `);
         console.log('✅ [Migration] Table wallet_transactions ensured');
+        // DRAW WINNER AUDIT
+        yield client.query(`
+      CREATE TABLE IF NOT EXISTS draw_winner_audit (
+        id SERIAL PRIMARY KEY,
+        draw_id UUID REFERENCES draws(id),
+        old_winning_number VARCHAR(2),
+        new_winning_number VARCHAR(2),
+        changed_by UUID REFERENCES users(id),
+        changed_at TIMESTAMP DEFAULT NOW(),
+        reason TEXT
+      )
+    `);
+        console.log('✅ [Migration] Table draw_winner_audit ensured');
+        // ============================================================
+        // 🔥 MULTI-TENANT (Fase 1): TABLAS NUEVAS
+        // ============================================================
+        // OWNERS — perfil comercial del dueño (se liga a un user con role='OWNER')
+        yield client.query(`
+      CREATE TABLE IF NOT EXISTS owners (
+        id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+        user_id UUID UNIQUE NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        business_name VARCHAR(255) NOT NULL,
+        slug VARCHAR(100) UNIQUE NOT NULL,
+        is_active BOOLEAN DEFAULT TRUE,
+        is_blocked BOOLEAN DEFAULT FALSE,
+        blocked_reason TEXT,
+        blocked_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+        console.log('✅ [Migration] Table owners ensured');
+        // OWNER SETTINGS — configuración por dueño
+        yield client.query(`
+      CREATE TABLE IF NOT EXISTS owner_settings (
+        owner_id UUID PRIMARY KEY REFERENCES owners(id) ON DELETE CASCADE,
+        payout_percentage DECIMAL(5,2) DEFAULT 90.00,
+        min_bet DECIMAL(12,2) DEFAULT 100.00,
+        max_bet_per_number DECIMAL(12,2) DEFAULT 20000.00,
+        max_exposure_per_draw DECIMAL(15,2) DEFAULT 50000.00,
+        close_minutes_before INTEGER DEFAULT 20,
+        enabled_lotteries JSONB DEFAULT '["TICA","NICA"]',
+        sinpe_numbers JSONB DEFAULT '[]',
+        whatsapp_support VARCHAR(30),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+        console.log('✅ [Migration] Table owner_settings ensured');
+        // DRAW NUMBER LIMITS — límite por número específico en un sorteo (por dueño)
+        yield client.query(`
+      CREATE TABLE IF NOT EXISTS draw_number_limits (
+        id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+        owner_id UUID NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+        draw_id UUID NOT NULL REFERENCES draws(id) ON DELETE CASCADE,
+        number VARCHAR(2) NOT NULL,
+        max_amount DECIMAL(15,2) NOT NULL,
+        current_amount DECIMAL(15,2) DEFAULT 0,
+        UNIQUE(owner_id, draw_id, number)
+      )
+    `);
+        console.log('✅ [Migration] Table draw_number_limits ensured');
+        // OWNER BILLING — estado de cuenta mensual para tu cobro
+        yield client.query(`
+      CREATE TABLE IF NOT EXISTS owner_billing (
+        id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+        owner_id UUID NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+        period_start DATE NOT NULL,
+        period_end DATE NOT NULL,
+        billing_date DATE NOT NULL,
+        due_date DATE NOT NULL,
+        total_sales DECIMAL(15,2) NOT NULL DEFAULT 0,
+        total_prizes DECIMAL(15,2) NOT NULL DEFAULT 0,
+        net_sales DECIMAL(15,2) NOT NULL DEFAULT 0,
+        commission_percentage DECIMAL(5,2) NOT NULL DEFAULT 1.00,
+        commission_amount DECIMAL(15,2) NOT NULL DEFAULT 0,
+        registered_players INTEGER NOT NULL DEFAULT 0,
+        per_player_fee DECIMAL(12,2) NOT NULL DEFAULT 100.00,
+        players_fee DECIMAL(15,2) NOT NULL DEFAULT 0,
+        total_to_pay DECIMAL(15,2) NOT NULL DEFAULT 0,
+        status VARCHAR(20) DEFAULT 'PENDING',
+        paid_at TIMESTAMPTZ,
+        paid_by UUID REFERENCES users(id),
+        notes TEXT,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+        console.log('✅ [Migration] Table owner_billing ensured');
+        // SYSTEM LIMITS — márgenes que TÚ controlas (los dueños no pueden salirse de aquí)
+        yield client.query(`
+      CREATE TABLE IF NOT EXISTS system_limits (
+        key VARCHAR(100) PRIMARY KEY,
+        value JSONB NOT NULL,
+        description TEXT,
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+        console.log('✅ [Migration] Table system_limits ensured');
+        // Valores iniciales de system_limits (solo si no existen)
+        yield client.query(`
+      INSERT INTO system_limits (key, value, description) VALUES
+      ('payout_percentage', '{"min":70,"max":95}'::jsonb, 'Porcentaje de pago permitido por dueño'),
+      ('close_minutes_before', '{"min":5,"max":60}'::jsonb, 'Minutos de cierre antes del sorteo'),
+      ('min_bet', '{"min":100,"max":10000}'::jsonb, 'Monto mínimo de apuesta por número'),
+      ('max_bet_per_number', '{"min":1000,"max":100000}'::jsonb, 'Máximo por número por jugador'),
+      ('max_exposure_per_draw', '{"min":10000,"max":5000000}'::jsonb, 'Máxima exposición por sorteo'),
+      ('commission_percentage', '{"value":1.00}'::jsonb, 'Tu % de comisión sobre ventas brutas del dueño'),
+      ('per_player_fee', '{"value":100.00}'::jsonb, 'Monto fijo mensual por jugador registrado bajo el dueño')
+      ON CONFLICT (key) DO NOTHING
+    `);
+        console.log('✅ [Migration] system_limits initial values ensured');
+        // 🔥 CREAR/ACTUALIZAR USUARIO ADMINISTRADOR CON PERMISOS
+        yield client.query(`
+      INSERT INTO users (
+        full_name, national_id, phone_number, email, date_of_birth,
+        password_hash, role, is_active, permissions
+      ) VALUES (
+        'Jorge Lesli Veitch',
+        '107550614',
+        '50661487250',
+        'laboatica@hotmail.com',
+        '1969-09-14',
+        '$2b$10$.WNR8tUtsbtiL5THQREkHOyKde6MEixAowCwaNlVADnSmLPPqifPm',
+        'ADMIN',
+        true,
+        '["recharges","withdrawals","users","draws","reports","promotions","announcements","settings","sellers","bets"]'::jsonb
+      )
+      ON CONFLICT (email) DO UPDATE SET
+        password_hash = EXCLUDED.password_hash,
+        role = 'ADMIN',
+        is_active = true,
+        permissions = EXCLUDED.permissions
+    `);
+        console.log('✅ [Migration] Admin user ensured (password + permissions updated)');
         yield client.query('COMMIT');
         console.log('🚀 [Migration] System 100% updated and functional.');
     }

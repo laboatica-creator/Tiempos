@@ -9,7 +9,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.getWinningsHistory = exports.getDepositHistory = exports.approveWithdrawal = exports.getPendingWithdrawals = exports.adjustWalletBalance = exports.getPendingRecharges = exports.rejectRecharge = exports.approveRecharge = exports.getWalletHistory = exports.getWalletTransactions = exports.deletePaymentMethod = exports.addPaymentMethod = exports.getPaymentMethods = exports.requestWithdrawal = exports.createSinpeRecharge = exports.getWalletBalance = void 0;
+exports.getWinningsHistory = exports.getDepositHistory = exports.approveWithdrawal = exports.getPendingWithdrawals = exports.adjustWalletBalance = exports.getPendingRecharges = exports.rejectRecharge = exports.approveRecharge = exports.getWalletHistory = exports.getWalletTransactions = exports.deletePaymentMethod = exports.addPaymentMethod = exports.getPublicSinpeNumbers = exports.getPaymentMethods = exports.requestWithdrawal = exports.createSinpeRecharge = exports.getWalletBalance = void 0;
 const db_1 = require("../database/db");
 const getWalletBalance = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     var _a;
@@ -123,6 +123,39 @@ const getPaymentMethods = (req, res) => __awaiter(void 0, void 0, void 0, functi
     }
 });
 exports.getPaymentMethods = getPaymentMethods;
+// 🔥 NUEVO: Endpoint PÚBLICO que devuelve los números SINPE configurados por el admin
+// (clave 'sinpe_numbers' en system_settings). No requiere autenticación.
+const getPublicSinpeNumbers = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    try {
+        const result = yield db_1.pool.query(`SELECT value FROM system_settings WHERE key = 'sinpe_numbers'`);
+        let list = [];
+        if (result.rows.length > 0) {
+            const raw = result.rows[0].value;
+            try {
+                const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+                if (Array.isArray(parsed))
+                    list = parsed;
+            }
+            catch (e) {
+                console.error('Error parsing sinpe_numbers:', e);
+            }
+        }
+        // Solo devolvemos opciones que tengan número (descarta filas vacías)
+        const sinpeNumbers = list
+            .filter((s) => s && s.number && String(s.number).trim() !== '')
+            .map((s) => ({
+            number: String(s.number || '').trim(),
+            bank: String(s.bank || '').trim(),
+            owner: String(s.owner || '').trim()
+        }));
+        res.json({ sinpe_numbers: sinpeNumbers });
+    }
+    catch (error) {
+        console.error('Error fetching public sinpe numbers:', error);
+        res.status(500).json({ error: 'Error interno' });
+    }
+});
+exports.getPublicSinpeNumbers = getPublicSinpeNumbers;
 // 🔥 CORREGIDO: Verifica si ya existe antes de insertar
 const addPaymentMethod = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     var _a;

@@ -17,6 +17,13 @@ const node_cron_1 = __importDefault(require("node-cron"));
 const db_1 = require("../database/db");
 const TICA_TIMES = ['13:00:00', '16:00:00', '19:30:00'];
 const NICA_TIMES = ['12:00:00', '15:00:00', '18:00:00', '21:00:00'];
+// 🔥 PANAMEÑA: solo miércoles (3) y domingo (0) a las 13:00
+const PANAMA_TIMES = ['13:00:00'];
+// 🔥 DOMINICANA:
+//   - Lunes a sábado: 12:30 y 18:30
+//   - Domingo: 12:30 y 15:30
+const DOMINICANA_TIMES_WEEK = ['12:30:00', '18:30:00'];
+const DOMINICANA_TIMES_SUNDAY = ['12:30:00', '15:30:00'];
 const CTZ = 'America/Costa_Rica';
 const generateDrawsForNextDays = (...args_1) => __awaiter(void 0, [...args_1], void 0, function* (days = 7) {
     console.log(`[CRON] Generando sorteos para los próximos ${days} días...`);
@@ -25,12 +32,33 @@ const generateDrawsForNextDays = (...args_1) => __awaiter(void 0, [...args_1], v
             const date = new Date();
             date.setDate(date.getDate() + i);
             const dateStr = new Intl.DateTimeFormat('en-CA', { timeZone: CTZ }).format(date);
-            console.log(`[CRON] Procesando fecha: ${dateStr}`);
+            // 🔥 Determinar día de la semana en Costa Rica (0=domingo, 3=miércoles)
+            const dayOfWeek = new Date(dateStr + 'T12:00:00-06:00').getDay();
+            console.log(`[CRON] Procesando fecha: ${dateStr} (día ${dayOfWeek})`);
             for (const time of TICA_TIMES) {
                 yield createIfNotExists('TICA', dateStr, time);
             }
             for (const time of NICA_TIMES) {
                 yield createIfNotExists('NICA', dateStr, time);
+            }
+            // 🔥 PANAMEÑA: solo miércoles (3) y domingo (0)
+            if (dayOfWeek === 0 || dayOfWeek === 3) {
+                for (const time of PANAMA_TIMES) {
+                    yield createIfNotExists('PANAMA', dateStr, time);
+                }
+            }
+            // 🔥 DOMINICANA: todos los días (lunes a sábado con 2 horarios, domingo con 2 horarios distintos)
+            if (dayOfWeek === 0) {
+                // Domingo: 12:30 y 15:30
+                for (const time of DOMINICANA_TIMES_SUNDAY) {
+                    yield createIfNotExists('DOMINICANA', dateStr, time);
+                }
+            }
+            else {
+                // Lunes a sábado: 12:30 y 18:30
+                for (const time of DOMINICANA_TIMES_WEEK) {
+                    yield createIfNotExists('DOMINICANA', dateStr, time);
+                }
             }
         }
         console.log('[CRON] Generación de sorteos completada');

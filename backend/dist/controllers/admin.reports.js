@@ -13,28 +13,55 @@ exports.getWinnersReport = exports.getWithdrawalsReport = exports.getSinpeDeposi
 const db_1 = require("../database/db");
 const getDashboardReport = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
+        // "Hoy" en Costa Rica (YYYY-MM-DD)
         const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Costa_Rica' }).format(new Date());
+        // "Primer día del mes actual" en Costa Rica
+        const monthStart = today.substring(0, 7) + '-01';
+        // Usamos rangos de fecha [inicio, fin) en hora Costa Rica para no depender de
+        // cómo esté almacenado created_at (timestamp / timestamptz).
+        // Filtro: created_at >= inicio día (00:00 CR) AND created_at < inicio día siguiente (00:00 CR)
         const queries = {
-            total_sales: `SELECT COALESCE(SUM(total_amount), 0) as sum FROM bets WHERE DATE(created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica') = $1 AND status != 'CANCELLED'`,
+            total_sales: `
+                SELECT COALESCE(SUM(total_amount), 0) AS sum
+                FROM bets
+                WHERE (created_at AT TIME ZONE 'America/Costa_Rica')::date = $1
+                  AND status != 'CANCELLED'
+            `,
             total_players: `SELECT COUNT(*) as count FROM users WHERE role = 'CUSTOMER'`,
             sinpe_deposits_count: `SELECT COUNT(*) as count FROM sinpe_deposits WHERE status = 'PENDING'`,
             pending_withdrawals: `SELECT COUNT(*) as count FROM withdrawal_requests WHERE status = 'PENDING'`,
-            sinpe_deposits_total: `SELECT COALESCE(SUM(amount), 0) as sum FROM sinpe_deposits WHERE DATE(created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica') = $1 AND status = 'APPROVED'`,
-            total_winnings: `SELECT COALESCE(SUM(amount), 0) as sum FROM winnings WHERE DATE(created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica') >= $1`
+            approved_withdrawals_total: `
+                SELECT COALESCE(SUM(amount), 0) AS sum
+                FROM withdrawal_requests
+                WHERE status = 'APPROVED'
+            `,
+            sinpe_deposits_total: `
+                SELECT COALESCE(SUM(amount), 0) AS sum
+                FROM sinpe_deposits
+                WHERE (created_at AT TIME ZONE 'America/Costa_Rica')::date = $1
+                  AND status = 'APPROVED'
+            `,
+            total_winnings: `
+                SELECT COALESCE(SUM(amount), 0) AS sum
+                FROM winnings
+                WHERE (created_at AT TIME ZONE 'America/Costa_Rica')::date >= $1
+            `
         };
-        const [sales, players, sinpeCount, withdrawals, sinpeTotal, winnings] = yield Promise.all([
+        const [sales, players, sinpeCount, withdrawals, approvedWithdrawals, sinpeTotal, winnings] = yield Promise.all([
             db_1.pool.query(queries.total_sales, [today]),
             db_1.pool.query(queries.total_players),
             db_1.pool.query(queries.sinpe_deposits_count),
             db_1.pool.query(queries.pending_withdrawals),
+            db_1.pool.query(queries.approved_withdrawals_total),
             db_1.pool.query(queries.sinpe_deposits_total, [today]),
-            db_1.pool.query(queries.total_winnings, [today.substring(0, 7) + '-01'])
+            db_1.pool.query(queries.total_winnings, [monthStart])
         ]);
         res.json({
             total_sales: parseFloat(sales.rows[0].sum),
             total_players: parseInt(players.rows[0].count),
             sinpe_deposits_count: parseInt(sinpeCount.rows[0].count),
             pending_withdrawals: parseInt(withdrawals.rows[0].count),
+            approved_withdrawals_total: parseFloat(approvedWithdrawals.rows[0].sum),
             sinpe_deposits_total: parseFloat(sinpeTotal.rows[0].sum),
             total_winnings: parseFloat(winnings.rows[0].sum)
         });
@@ -50,14 +77,14 @@ const getSalesReport = (req, res) => __awaiter(void 0, void 0, void 0, function*
     try {
         const query = `
             SELECT 
-                DATE(created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica') as date,
+                DATE(created_at AT TIME ZONE 'America/Costa_Rica') as date,
                 COUNT(*) as total_bets,
                 COALESCE(SUM(total_amount), 0) as total_amount,
                 COUNT(DISTINCT user_id) as unique_players
             FROM bets
-            WHERE DATE(created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica') BETWEEN $1 AND $2
+            WHERE DATE(created_at AT TIME ZONE 'America/Costa_Rica') BETWEEN $1 AND $2
                 AND status != 'CANCELLED'
-            GROUP BY DATE(created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica')
+            GROUP BY DATE(created_at AT TIME ZONE 'America/Costa_Rica')
             ORDER BY date DESC
         `;
         const result = yield db_1.pool.query(query, [start_date, end_date]);
@@ -80,7 +107,7 @@ const getPlayersReport = (req, res) => __awaiter(void 0, void 0, void 0, functio
                 (SELECT COUNT(*) FROM bets WHERE user_id = users.id) as total_bets,
                 (SELECT COALESCE(SUM(total_amount), 0) FROM bets WHERE user_id = users.id) as total_bet_amount
             FROM users
-            WHERE role = 'CUSTOMER' AND DATE(created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica') BETWEEN $1 AND $2
+            WHERE role = 'CUSTOMER' AND DATE(created_at AT TIME ZONE 'America/Costa_Rica') BETWEEN $1 AND $2
         `;
         if (status === 'ACTIVO')
             query = query.replace('WHERE', 'WHERE is_active = true AND');
@@ -113,7 +140,7 @@ const getSinpeDepositsReport = (req, res) => __awaiter(void 0, void 0, void 0, f
                 u.email as user_email
             FROM sinpe_deposits sd
             JOIN users u ON sd.user_id = u.id
-            WHERE DATE(sd.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica') BETWEEN $1 AND $2
+            WHERE DATE(sd.created_at AT TIME ZONE 'America/Costa_Rica') BETWEEN $1 AND $2
             ORDER BY sd.created_at DESC
         `;
         const result = yield db_1.pool.query(query, [start_date, end_date]);
@@ -141,7 +168,7 @@ const getWithdrawalsReport = (req, res) => __awaiter(void 0, void 0, void 0, fun
                 u.phone_number as user_phone
             FROM withdrawal_requests wr
             JOIN users u ON wr.user_id = u.id
-            WHERE DATE(wr.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica') BETWEEN $1 AND $2
+            WHERE DATE(wr.created_at AT TIME ZONE 'America/Costa_Rica') BETWEEN $1 AND $2
         `;
         if (type === 'SINPE')
             query += ` AND wr.method = 'SINPE'`;
@@ -176,7 +203,7 @@ const getWinnersReport = (req, res) => __awaiter(void 0, void 0, void 0, functio
             FROM winnings w
             JOIN users u ON w.user_id = u.id
             JOIN draws d ON w.draw_id = d.id
-            WHERE DATE(w.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Costa_Rica') BETWEEN $1 AND $2
+            WHERE DATE(w.created_at AT TIME ZONE 'America/Costa_Rica') BETWEEN $1 AND $2
             ORDER BY w.created_at DESC
         `;
         const result = yield db_1.pool.query(query, [start_date, end_date]);

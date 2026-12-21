@@ -13,6 +13,8 @@ router.get('/deposits', auth_middleware_1.authenticateJWT, wallet_controller_1.g
 router.get('/winnings', auth_middleware_1.authenticateJWT, wallet_controller_1.getWinningsHistory);
 // Withdrawals
 router.post('/withdrawals', auth_middleware_1.authenticateJWT, wallet_controller_1.requestWithdrawal);
+// 🔥 NUEVO: endpoint PÚBLICO (sin autenticación) para obtener los números SINPE del admin
+router.get('/payment-methods/public', wallet_controller_1.getPublicSinpeNumbers);
 // Payment Methods
 router.get('/payment-methods', auth_middleware_1.authenticateJWT, wallet_controller_1.getPaymentMethods);
 router.post('/payment-methods', auth_middleware_1.authenticateJWT, wallet_controller_1.addPaymentMethod);

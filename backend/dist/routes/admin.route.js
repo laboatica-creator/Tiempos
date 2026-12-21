@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = require("express");
 const admin_controller_1 = require("../controllers/admin.controller");
+const admin_reports_1 = require("../controllers/admin.reports");
 const wallet_controller_1 = require("../controllers/wallet.controller");
 const backup_controller_1 = require("../controllers/backup.controller");
 const auth_middleware_1 = require("../middlewares/auth.middleware");
@@ -13,6 +14,13 @@ router.get('/stats', auth_middleware_1.authenticateJWT, (0, auth_middleware_1.re
 router.get('/stats/report', auth_middleware_1.authenticateJWT, (0, auth_middleware_1.requireRole)(['ADMIN', 'FRANCHISE']), admin_controller_1.getSalesReport);
 router.get('/transactions', auth_middleware_1.authenticateJWT, (0, auth_middleware_1.requireRole)(['ADMIN', 'FRANCHISE']), admin_controller_1.getRecentTransactions);
 router.get('/exposure/:lotteryType', auth_middleware_1.authenticateJWT, (0, auth_middleware_1.requireRole)(['ADMIN', 'FRANCHISE']), admin_controller_1.getRiskExposure);
+// ==================== REPORTES (admin.reports.ts) ====================
+router.get('/reports/dashboard', auth_middleware_1.authenticateJWT, (0, auth_middleware_1.requireRole)(['ADMIN', 'FRANCHISE']), admin_reports_1.getDashboardReport);
+router.get('/reports/sales', auth_middleware_1.authenticateJWT, (0, auth_middleware_1.requireRole)(['ADMIN', 'FRANCHISE']), admin_reports_1.getSalesReport);
+router.get('/reports/players', auth_middleware_1.authenticateJWT, (0, auth_middleware_1.requireRole)(['ADMIN', 'FRANCHISE']), admin_reports_1.getPlayersReport);
+router.get('/reports/sinpe', auth_middleware_1.authenticateJWT, (0, auth_middleware_1.requireRole)(['ADMIN', 'FRANCHISE']), admin_reports_1.getSinpeDepositsReport);
+router.get('/reports/withdrawals', auth_middleware_1.authenticateJWT, (0, auth_middleware_1.requireRole)(['ADMIN', 'FRANCHISE']), admin_reports_1.getWithdrawalsReport);
+router.get('/reports/winners', auth_middleware_1.authenticateJWT, (0, auth_middleware_1.requireRole)(['ADMIN', 'FRANCHISE']), admin_reports_1.getWinnersReport);
 router.get('/users', auth_middleware_1.authenticateJWT, (0, auth_middleware_1.requirePermission)('players'), admin_controller_1.getAllPlayers);
 router.put('/users/:id', auth_middleware_1.authenticateJWT, (0, auth_middleware_1.requirePermission)('players'), admin_controller_1.updatePlayer);
 router.delete('/users/:id', auth_middleware_1.authenticateJWT, (0, auth_middleware_1.requirePermission)('players'), admin_controller_1.deletePlayer);
