@@ -450,7 +450,7 @@ export const runMigrations = async () => {
     console.log('✅ [Migration] Table draw_winner_audit ensured');
 
     // ============================================================
-    // 🔥 MULTI-TENANT (Fase 1): TABLAS NUEVAS
+    // 🔥 MULTI-TENANT (Fase 1 + Fase 2 piloto: owner_id en users)
     // ============================================================
 
     // OWNERS — perfil comercial del dueño (se liga a un user con role='OWNER')
@@ -553,7 +553,11 @@ export const runMigrations = async () => {
     `);
     console.log('✅ [Migration] system_limits initial values ensured');
 
-    // 🔥 CREAR/ACTUALIZAR USUARIO ADMINISTRADOR CON PERMISOS
+    // 🔥 PASO 2 (prueba piloto): owner_id en users
+    await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS owner_id UUID NULL REFERENCES owners(id) ON DELETE SET NULL`);
+    console.log('✅ [Migration] users.owner_id column ensured');
+
+    // 🔥 CREAR/ACTUALIZAR USUARIO ADMINISTRADOR CON PERMISOS (antes del owner default, para que exista)
     await client.query(`
       INSERT INTO users (
         full_name, national_id, phone_number, email, date_of_birth,
@@ -576,6 +580,40 @@ export const runMigrations = async () => {
         permissions = EXCLUDED.permissions
     `);
     console.log('✅ [Migration] Admin user ensured (password + permissions updated)');
+
+    // 🔥 CREAR OWNER DEFAULT (tú) + owner_settings + backfill
+    // 1. Buscar tu user_id
+    const adminRes = await client.query(`SELECT id FROM users WHERE email = 'laboatica@hotmail.com' LIMIT 1`);
+    if (adminRes.rows.length > 0) {
+      const adminUserId = adminRes.rows[0].id;
+
+      // 2. Crear (o actualizar) tu fila en owners
+      await client.query(`
+        INSERT INTO owners (user_id, business_name, slug, is_active)
+        VALUES ($1, 'Tiempos Pro (Principal)', 'principal', true)
+        ON CONFLICT (user_id) DO UPDATE SET
+          business_name = EXCLUDED.business_name,
+          is_active = true,
+          updated_at = NOW()
+      `, [adminUserId]);
+
+      // 3. Obtener tu owner_id
+      const ownerRes = await client.query(`SELECT id FROM owners WHERE user_id = $1 LIMIT 1`, [adminUserId]);
+      if (ownerRes.rows.length > 0) {
+        const ownerId = ownerRes.rows[0].id;
+
+        // 4. Crear owner_settings si no existe (con defaults + los sinpe_numbers globales actuales si los hay)
+        await client.query(`
+          INSERT INTO owner_settings (owner_id)
+          VALUES ($1)
+          ON CONFLICT (owner_id) DO NOTHING
+        `, [ownerId]);
+
+        // 5. Backfill: todos los users con owner_id NULL pasan a tu owner default
+        await client.query(`UPDATE users SET owner_id = $1 WHERE owner_id IS NULL`, [ownerId]);
+        console.log(`✅ [Migration] Owner default ensured (id=${ownerId}) + backfill users.owner_id`);
+      }
+    }
 
     await client.query('COMMIT');
     console.log('🚀 [Migration] System 100% updated and functional.');
