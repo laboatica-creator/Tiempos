@@ -6,6 +6,16 @@ import { pool } from './db';
 export const runMigrations = async () => {
   console.log('🔄 [Migration] Starting comprehensive system migration...');
 
+  // 🔥 IMPORTANTE: ALTER TYPE ... ADD VALUE no puede ejecutarse dentro de una transacción.
+  // Lo ejecutamos ANTES de abrir el BEGIN, con try/catch para no romper si ya existe.
+  try {
+    await pool.query(`ALTER TYPE lottery_type ADD VALUE IF NOT EXISTS 'PANAMA'`);
+    console.log('✅ [Migration] Enum lottery_type: PANAMA asegurado');
+  } catch (e: any) {
+    // Si el tipo aún no existe, más abajo se creará con los 3 valores.
+    console.log('ℹ️ [Migration] lottery_type aún no existe (se creará más abajo con PANAMA incluido)');
+  }
+
   const client = await pool.connect();
 
   try {
@@ -18,7 +28,7 @@ export const runMigrations = async () => {
     // 2. Enum Types
     const types = [
       { name: 'user_role', values: ["'CUSTOMER'", "'AGENT'", "'FRANCHISE'", "'ADMIN'", "'SELLER'"] },
-      { name: 'lottery_type', values: ["'TICA'", "'NICA'"] },
+      { name: 'lottery_type', values: ["'TICA'", "'NICA'", "'PANAMA'"] },
       { name: 'draw_status', values: ["'OPEN'", "'CLOSED'", "'FINISHED'", "'CANCELLED'"] },
       { name: 'tx_type', values: ["'DEPOSIT'", "'BET'", "'WIN'", "'WITHDRAW'", "'COMMISSION'", "'REFUND'", "'BONUS'"] }
     ];
