@@ -10,6 +10,7 @@ import cors from 'cors';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
 import { setupCronJobs } from './services/cron.service';
+import { setupBillingCron } from './services/billing.service';
 
 process.env.TZ = 'America/Costa_Rica';
 
@@ -157,6 +158,14 @@ const startServer = async () => {
       console.log('✅ Cron jobs initialized.');
     } catch (e) {
       console.warn('⚠️ Cron jobs failed:', (e as Error).message);
+    }
+
+    console.log('💰 [16.1] Inicializando cron de billing...');
+    try {
+      setupBillingCron();
+      console.log('✅ Billing cron initialized.');
+    } catch (e) {
+      console.warn('⚠️ Billing cron failed:', (e as Error).message);
     }
 
     console.log('🗄️ [16.5] Ejecutando migraciones...');

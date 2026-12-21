@@ -24,6 +24,7 @@ const cors_1 = __importDefault(require("cors"));
 const http_1 = require("http");
 const socket_io_1 = require("socket.io");
 const cron_service_1 = require("./services/cron.service");
+const billing_service_1 = require("./services/billing.service");
 process.env.TZ = 'America/Costa_Rica';
 console.log('🔧 [1] Dotenv configurado');
 const app = (0, express_1.default)();
@@ -153,6 +154,14 @@ const startServer = () => __awaiter(void 0, void 0, void 0, function* () {
         }
         catch (e) {
             console.warn('⚠️ Cron jobs failed:', e.message);
+        }
+        console.log('💰 [16.1] Inicializando cron de billing...');
+        try {
+            (0, billing_service_1.setupBillingCron)();
+            console.log('✅ Billing cron initialized.');
+        }
+        catch (e) {
+            console.warn('⚠️ Billing cron failed:', e.message);
         }
         console.log('🗄️ [16.5] Ejecutando migraciones...');
         try {
