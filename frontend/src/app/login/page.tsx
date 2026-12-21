@@ -38,15 +38,18 @@ export default function LoginPage() {
         // 🔥 Guardar token JWT
         sessionStorage.setItem('token', data.token);
         
-        // 🔥 NUEVO: Guardar session_token para validación de sesión única
+        // 🔥 Guardar session_token para validación de sesión única
         if (data.session_token) {
           sessionStorage.setItem('session_token', data.session_token);
         }
         
         sessionStorage.setItem('user', JSON.stringify(data.user));
         
+        // 🔥 Redirigir según el rol
         if (data.user.role === 'ADMIN' || data.user.role === 'FRANCHISE') {
           router.push('/admin');
+        } else if (data.user.role === 'OWNER') {
+          router.push('/owner');
         } else if (data.user.role === 'SELLER') {
           router.push('/seller/dashboard');
         } else {
