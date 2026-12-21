@@ -81,8 +81,10 @@ export default function AdminDashboardPage() {
     { label: 'Retiros Pendientes', value: stats.pendingWithdrawals, icon: '💸', color: 'from-orange-500 to-orange-700', link: '/admin/withdrawals', alert: stats.pendingWithdrawals > 0, extraText: `| ₡${stats.approvedWithdrawalsTotal.toLocaleString()}` }
   ];
 
-  // 🔥 QUICK ACTIONS MODIFICADO: Eliminado "Gestionar Jugadores", agregado "Gestión de Vendedores"
+  // 🔥 QUICK ACTIONS MODIFICADO: agregados "Gestión de Dueños" y "Comisiones"
   const quickActions = [
+    { label: '🏢 Gestión de Dueños', path: '/admin/owners', icon: '🏢', desc: 'Crear, bloquear y supervisar dueños' },
+    { label: '💰 Comisiones', path: '/admin/commissions', icon: '💰', desc: 'Estado de cuenta y facturación por dueño' },
     { label: '🏪 Gestión de Vendedores', path: '/admin/sellers', icon: '🏪', desc: 'Supervisar ventas y rendimiento' },
     { label: 'Sorteos y Resultados', path: '/admin/results', icon: '🎰', desc: 'Definir ganadores y controlar ventas' },
     { label: 'Verificar Depósitos', path: '/admin/recharges', icon: '💳', desc: 'Aprobar recargas SINPE' },
