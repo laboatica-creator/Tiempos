@@ -3,6 +3,8 @@ import { pool } from '../database/db';
 
 const TICA_TIMES = ['13:00:00', '16:00:00', '19:30:00'];
 const NICA_TIMES = ['12:00:00', '15:00:00', '18:00:00', '21:00:00'];
+// 🔥 NUEVO: PANAMEÑA solo miércoles (3) y domingo (0) a las 13:00
+const PANAMA_TIMES = ['13:00:00'];
 const CTZ = 'America/Costa_Rica';
 
 export const generateDrawsForNextDays = async (days: number = 7) => {
@@ -13,13 +15,23 @@ export const generateDrawsForNextDays = async (days: number = 7) => {
         date.setDate(date.getDate() + i);
         const dateStr = new Intl.DateTimeFormat('en-CA', { timeZone: CTZ }).format(date);
         
-        console.log(`[CRON] Procesando fecha: ${dateStr}`);
+        // 🔥 Determinar día de la semana en Costa Rica (0=domingo, 3=miércoles)
+        const dayOfWeek = new Date(dateStr + 'T12:00:00-06:00').getDay();
+        
+        console.log(`[CRON] Procesando fecha: ${dateStr} (día ${dayOfWeek})`);
         
         for (const time of TICA_TIMES) {
             await createIfNotExists('TICA', dateStr, time);
         }
         for (const time of NICA_TIMES) {
             await createIfNotExists('NICA', dateStr, time);
+        }
+        
+        // 🔥 PANAMEÑA: solo miércoles (3) y domingo (0)
+        if (dayOfWeek === 0 || dayOfWeek === 3) {
+            for (const time of PANAMA_TIMES) {
+                await createIfNotExists('PANAMA', dateStr, time);
+            }
         }
     }
     console.log('[CRON] Generación de sorteos completada');
