@@ -9,6 +9,8 @@ import Logo from '@/components/Logo';
 export default function RegisterPage() {
   const [isMounted, setIsMounted] = useState(false);
   const [franchises, setFranchises] = useState<any[]>([]);
+  const [owners, setOwners] = useState<any[]>([]);
+  const [selectedOwnerId, setSelectedOwnerId] = useState<string>('');
   const [selectedRole, setSelectedRole] = useState<'CUSTOMER' | 'SELLER'>('CUSTOMER');
   const [formData, setFormData] = useState({
     name: '',
@@ -30,6 +32,7 @@ export default function RegisterPage() {
   useEffect(() => {
     setIsMounted(true);
     fetchFranchises();
+    fetchOwners();
   }, []);
 
   const fetchFranchises = async () => {
@@ -40,6 +43,21 @@ export default function RegisterPage() {
       }
     } catch (err) {
       console.error('Error fetching franchises:', err);
+    }
+  };
+
+  const fetchOwners = async () => {
+    try {
+      const data = await api.get('/auth/owners/public');
+      if (data && Array.isArray(data.owners)) {
+        setOwners(data.owners);
+        // Si hay exactamente un dueño, seleccionarlo automáticamente
+        if (data.owners.length === 1) {
+          setSelectedOwnerId(data.owners[0].id);
+        }
+      }
+    } catch (err) {
+      console.error('Error fetching owners:', err);
     }
   };
 
@@ -71,8 +89,9 @@ export default function RegisterPage() {
         phone_number: formData.phone,
         date_of_birth: formData.date_of_birth,
         password: formData.password,
-        role: selectedRole, // 🔥 AHORA USA EL ROL SELECCIONADO
-        franchise_id: formData.franchise_id || null
+        role: selectedRole,
+        franchise_id: formData.franchise_id || null,
+        owner_id: selectedOwnerId || undefined
       };
 
       const data = await api.post('/auth/register', dataToSend);
@@ -83,7 +102,6 @@ export default function RegisterPage() {
         sessionStorage.setItem('token', data.token);
         sessionStorage.setItem('user', JSON.stringify(data.user));
         
-        // 🔥 Redirigir según el rol
         if (selectedRole === 'SELLER') {
           router.push('/seller/dashboard');
         } else {
@@ -115,7 +133,7 @@ export default function RegisterPage() {
 
         <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-6 relative z-10">
           
-          {/* 🔥 NUEVO: Selector de rol - Jugador o Vendedor */}
+          {/* 🔥 Selector de rol - Jugador o Vendedor */}
           <div className="md:col-span-2 space-y-2">
             <label className="text-xs font-black uppercase text-gray-400 ml-1">Quiero registrarme como:</label>
             <div className="flex gap-4">
@@ -148,6 +166,28 @@ export default function RegisterPage() {
                 : '🎯 Los jugadores apuestan en línea desde su billetera digital'}
             </p>
           </div>
+
+          {/* 🔥 NUEVO: Selector de dueño (solo si hay más de un dueño activo) */}
+          {owners.length > 1 && (
+            <div className="md:col-span-2 space-y-2">
+              <label className="text-xs font-black uppercase text-gray-400 ml-1">¿Bajo qué dueño quieres estar?</label>
+              <select
+                name="owner_id"
+                value={selectedOwnerId}
+                onChange={(e) => setSelectedOwnerId(e.target.value)}
+                required
+                className="w-full bg-white/5 border border-white/10 rounded-xl p-4 text-white outline-none focus:border-emerald-500 transition-all appearance-none"
+              >
+                <option value="" className="bg-[#0f172a]">Seleccione un dueño</option>
+                {owners.map((o) => (
+                  <option key={o.id} value={o.id} className="bg-[#0f172a]">
+                    {o.business_name}
+                  </option>
+                ))}
+              </select>
+              <p className="text-gray-500 text-[10px] ml-1">Elige el dueño con el que quieres jugar</p>
+            </div>
+          )}
 
           <div className="space-y-2 md:col-span-2">
             <label className="text-xs font-black uppercase text-gray-400 ml-1">Nombre completo</label>
@@ -213,7 +253,6 @@ export default function RegisterPage() {
             />
           </div>
 
-          {/* 🔥 Solo mostrar opción de franquicia si NO es vendedor */}
           {selectedRole !== 'SELLER' && (
             <div className="space-y-2 md:col-span-2">
               <label className="text-xs font-black uppercase text-gray-400 ml-1">Afiliarse a una Banca / Franquicia</label>
@@ -233,7 +272,6 @@ export default function RegisterPage() {
             </div>
           )}
 
-          {/* 🔥 Para vendedores, mostrar campo de código de invitación (opcional) */}
           {selectedRole === 'SELLER' && (
             <div className="space-y-2 md:col-span-2">
               <label className="text-xs font-black uppercase text-gray-400 ml-1">Código de invitación (opcional)</label>
