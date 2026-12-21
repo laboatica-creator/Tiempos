@@ -42,7 +42,6 @@ export const getDraws = async (req: Request, res: Response) => {
     try {
         const { date, status } = req.query;
         
-        // 🔥 Obtener fecha actual de Costa Rica de forma robusta
         const today = new Intl.DateTimeFormat('en-CA', { 
             timeZone: 'America/Costa_Rica',
             year: 'numeric',
@@ -85,7 +84,6 @@ export const getDraws = async (req: Request, res: Response) => {
         
         if (status === 'ACTIVE') {
             draws = draws.map(draw => {
-                // draw.draw_date ya viene formateado como YYYY-MM-DD por el TO_CHAR
                 const isOpen = isDrawOpenForBets(draw.draw_time, draw.draw_date);
                 draw.can_bet = isOpen;
                 return draw;
@@ -157,6 +155,10 @@ export const setWinningNumber = async (req: AuthRequest, res: Response) => {
             );
             
             for (const winner of previousWinners.rows) {
+                // 🔥 Multi-tenant: obtener owner_id del usuario para el wallet_transaction de reversión
+                const userOwnerRes = await client.query(`SELECT owner_id FROM users WHERE id = $1`, [winner.user_id]);
+                const winnerOwnerId = userOwnerRes.rows.length > 0 ? userOwnerRes.rows[0].owner_id : null;
+
                 await client.query(
                     `UPDATE wallets SET balance = balance - $1, total_winnings = total_winnings - $1 
                      WHERE user_id = $2`,
@@ -166,10 +168,10 @@ export const setWinningNumber = async (req: AuthRequest, res: Response) => {
                 await client.query(`DELETE FROM winnings WHERE id = $1`, [winner.winning_id]);
                 
                 await client.query(
-                    `INSERT INTO wallet_transactions (wallet_id, type, amount, description) 
-                     SELECT id, 'REFUND', $1, 'REVERSIÓN: Corrección de número ganador' 
-                     FROM wallets WHERE user_id = $2`,
-                    [winner.prize_amount, winner.user_id]
+                    `INSERT INTO wallet_transactions (wallet_id, type, amount, description, owner_id) 
+                     SELECT id, 'REFUND', $1, 'REVERSIÓN: Corrección de número ganador', $2 
+                     FROM wallets WHERE user_id = $3`,
+                    [winner.prize_amount, winnerOwnerId, winner.user_id]
                 );
             }
             
@@ -196,7 +198,7 @@ export const setWinningNumber = async (req: AuthRequest, res: Response) => {
         );
         
         const winningBets = await client.query(
-            `SELECT bi.*, b.user_id, b.payment_method 
+            `SELECT bi.*, b.user_id, b.payment_method, b.owner_id as bet_owner_id
              FROM bet_items bi
              JOIN bets b ON bi.bet_id = b.id
              WHERE b.draw_id = $1 AND bi.number = $2 AND b.status = 'ACTIVE'`,
@@ -205,6 +207,8 @@ export const setWinningNumber = async (req: AuthRequest, res: Response) => {
         
         for (const item of winningBets.rows) {
             const prize = Number(item.amount) * PAYOUT_MULTIPLIER;
+            // 🔥 Multi-tenant: usar owner_id del bet (o del usuario como fallback)
+            const ownerId = item.bet_owner_id || null;
             
             if (item.payment_method !== 'cash') {
                 await client.query(
@@ -214,15 +218,16 @@ export const setWinningNumber = async (req: AuthRequest, res: Response) => {
                 );
                 
                 await client.query(
-                    `INSERT INTO wallet_transactions (wallet_id, type, amount, description, reference_id) 
-                     SELECT id, 'WIN', $1, $2, $3 FROM wallets WHERE user_id = $4`,
-                    [prize, `PREMIO: ${draw.lottery_type} ${draw.draw_time} (#${winning_number})`, drawId, item.user_id]
+                    `INSERT INTO wallet_transactions (wallet_id, type, amount, description, reference_id, owner_id) 
+                     SELECT id, 'WIN', $1, $2, $3, $4 FROM wallets WHERE user_id = $5`,
+                    [prize, `PREMIO: ${draw.lottery_type} ${draw.draw_time} (#${winning_number})`, drawId, ownerId, item.user_id]
                 );
             }
             
+            // 🔥 Multi-tenant: guardar owner_id en winnings
             await client.query(
-                `INSERT INTO winnings (bet_item_id, user_id, draw_id, amount) VALUES ($1, $2, $3, $4)`,
-                [item.id, item.user_id, drawId, prize]
+                `INSERT INTO winnings (bet_item_id, user_id, draw_id, amount, owner_id) VALUES ($1, $2, $3, $4, $5)`,
+                [item.id, item.user_id, drawId, prize, ownerId]
             );
             
             await client.query(`UPDATE bet_items SET status = 'WON', prize = $1 WHERE id = $2`, [prize, item.id]);
@@ -286,6 +291,10 @@ export const cancelDraw = async (req: AuthRequest, res: Response) => {
             const bonusRefund = Number(bet.bonus_amount);
             const balanceRefund = Number(bet.total_amount) - bonusRefund;
 
+            // 🔥 Multi-tenant: obtener owner_id del usuario para el refund
+            const userOwnerRes = await client.query(`SELECT owner_id FROM users WHERE id = $1`, [bet.user_id]);
+            const betOwnerId = userOwnerRes.rows.length > 0 ? userOwnerRes.rows[0].owner_id : null;
+
             await client.query(
                 `UPDATE wallets SET balance = balance + $1, bonus_balance = bonus_balance + $2 WHERE user_id = $3`,
                 [balanceRefund, bonusRefund, bet.user_id]
@@ -294,9 +303,9 @@ export const cancelDraw = async (req: AuthRequest, res: Response) => {
             await client.query(`UPDATE bets SET status = 'CANCELLED' WHERE id = $1`, [bet.id]);
             
             await client.query(
-                `INSERT INTO wallet_transactions (wallet_id, type, amount, description, reference_id) 
-                 SELECT id, 'REFUND', $1, 'Sorteo Cancelado - Reembolso', $2 FROM wallets WHERE user_id = $3`,
-                [bet.total_amount, drawId, bet.user_id]
+                `INSERT INTO wallet_transactions (wallet_id, type, amount, description, reference_id, owner_id) 
+                 SELECT id, 'REFUND', $1, 'Sorteo Cancelado - Reembolso', $2, $3 FROM wallets WHERE user_id = $4`,
+                [bet.total_amount, drawId, betOwnerId, bet.user_id]
             );
         }
 
