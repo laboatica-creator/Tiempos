@@ -12,7 +12,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.getFranchises = exports.resetPassword = exports.forgotPassword = exports.logoutUser = exports.loginUser = exports.registerUser = void 0;
+exports.getPublicOwners = exports.getFranchises = exports.resetPassword = exports.forgotPassword = exports.logoutUser = exports.loginUser = exports.registerUser = void 0;
 const bcrypt_1 = __importDefault(require("bcrypt"));
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const index_1 = require("../index");
@@ -23,11 +23,9 @@ const registerUser = (req, res) => __awaiter(void 0, void 0, void 0, function* (
     const { full_name, national_id, phone_number, email, date_of_birth, password, role = 'CUSTOMER', franchise_id, agent_id, owner_slug, owner_id } = req.body;
     console.log(`Solicitud de registro para: ${email} (${role})`);
     try {
-        // Validate inputs
         if (!email || !password || !full_name) {
             return res.status(400).json({ error: 'Faltan campos obligatorios (email, password, nombre).' });
         }
-        // Validate age >= 18
         if (!date_of_birth) {
             return res.status(400).json({ error: 'La fecha de nacimiento es obligatoria.' });
         }
@@ -39,7 +37,6 @@ const registerUser = (req, res) => __awaiter(void 0, void 0, void 0, function* (
             return res.status(400).json({ error: 'Debes ser mayor de 18 años para registrarte.' });
         }
         // 🔥 Multi-tenant: resolver owner_id del nuevo usuario.
-        // Prioridad: owner_id explícito → owner_slug → owner default ('principal').
         let resolvedOwnerId = null;
         if (owner_id) {
             const oRes = yield index_1.pool.query(`SELECT id FROM owners WHERE id = $1 AND is_active = TRUE LIMIT 1`, [owner_id]);
@@ -56,16 +53,13 @@ const registerUser = (req, res) => __awaiter(void 0, void 0, void 0, function* (
             resolvedOwnerId = oRes.rows[0].id;
         }
         else {
-            // Fallback: owner default
             const oRes = yield index_1.pool.query(`SELECT id FROM owners WHERE slug = 'principal' LIMIT 1`);
             if (oRes.rows.length > 0) {
                 resolvedOwnerId = oRes.rows[0].id;
             }
         }
-        // Hash password
         const saltRounds = 10;
         const password_hash = yield bcrypt_1.default.hash(password, saltRounds);
-        // Insert user (con owner_id)
         const result = yield index_1.pool.query(`INSERT INTO users (
                 full_name, national_id, phone_number, email, date_of_birth,
                 password_hash, role, franchise_id, agent_id, commission_percentage, owner_id
@@ -79,25 +73,21 @@ const registerUser = (req, res) => __awaiter(void 0, void 0, void 0, function* (
         ]);
         const newUser = result.rows[0];
         console.log(`Usuario creado ID: ${newUser.id} (owner_id=${newUser.owner_id})`);
-        // Create wallet only for CUSTOMER/AGENT/FRANCHISE (Sellers handle cash)
         if (newUser.role !== 'SELLER') {
             yield index_1.pool.query(`INSERT INTO wallets (user_id, balance) VALUES ($1, $2)`, [newUser.id, 0.00]);
         }
-        // Send welcome email
         try {
             yield (0, email_service_1.sendWelcomeEmail)(newUser.email, newUser.full_name);
         }
         catch (mailErr) {
             console.warn('Error enviando correo de bienvenida:', mailErr);
         }
-        // Aplicar bono de bienvenida si hay promoción activa
         try {
             yield (0, promotion_service_1.applyNewUserBonus)(newUser.id);
         }
         catch (bonusErr) {
             console.warn('Error aplicando bono de bienvenida:', bonusErr);
         }
-        // Generate token for auto-login (incluye owner_id)
         const token = jsonwebtoken_1.default.sign({
             id: newUser.id,
             role: newUser.role,
@@ -114,7 +104,7 @@ const registerUser = (req, res) => __awaiter(void 0, void 0, void 0, function* (
     }
     catch (error) {
         console.error('Registration error details:', error);
-        if (error.code === '23505') { // Unique violation
+        if (error.code === '23505') {
             let field = 'ID, email o teléfono';
             if (error.detail.includes('email'))
                 field = 'correo electrónico';
@@ -142,13 +132,11 @@ const loginUser = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
         const user = result.rows[0];
         console.log(`Usuario encontrado: ${user.full_name} (${user.role})`);
         console.log(`Email en BD: '${user.email}'`);
-        // Compare password
         const passwordMatch = yield bcrypt_1.default.compare(password, user.password_hash);
         console.log(`¿Contraseña coincide?: ${passwordMatch}`);
         if (!passwordMatch) {
             return res.status(401).json({ error: 'Credenciales inválidas.' });
         }
-        // Generate JWT (incluye owner_id para que el middleware no consulte BD)
         const token = jsonwebtoken_1.default.sign({
             id: user.id,
             role: user.role,
@@ -236,3 +224,21 @@ const getFranchises = (req, res) => __awaiter(void 0, void 0, void 0, function* 
     }
 });
 exports.getFranchises = getFranchises;
+// ============================================================
+// 🔥 NUEVO: Endpoint PÚBLICO para el selector de dueño en /register
+// Devuelve los dueños activos (no bloqueados) con id, business_name, slug.
+// ============================================================
+const getPublicOwners = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    try {
+        const result = yield index_1.pool.query(`SELECT id, business_name, slug
+             FROM owners
+             WHERE is_active = TRUE AND is_blocked = FALSE
+             ORDER BY business_name ASC`);
+        res.json({ owners: result.rows });
+    }
+    catch (error) {
+        console.error('Error fetching public owners:', error);
+        res.status(500).json({ error: 'Error del servidor al obtener dueños.' });
+    }
+});
+exports.getPublicOwners = getPublicOwners;

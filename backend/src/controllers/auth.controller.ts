@@ -19,12 +19,10 @@ export const registerUser = async (req: Request, res: Response) => {
     console.log(`Solicitud de registro para: ${email} (${role})`);
 
     try {
-        // Validate inputs
         if (!email || !password || !full_name) {
             return res.status(400).json({ error: 'Faltan campos obligatorios (email, password, nombre).' });
         }
 
-        // Validate age >= 18
         if (!date_of_birth) {
              return res.status(400).json({ error: 'La fecha de nacimiento es obligatoria.' });
         }
@@ -38,7 +36,6 @@ export const registerUser = async (req: Request, res: Response) => {
         }
 
         // 🔥 Multi-tenant: resolver owner_id del nuevo usuario.
-        // Prioridad: owner_id explícito → owner_slug → owner default ('principal').
         let resolvedOwnerId: string | null = null;
 
         if (owner_id) {
@@ -60,7 +57,6 @@ export const registerUser = async (req: Request, res: Response) => {
             }
             resolvedOwnerId = oRes.rows[0].id;
         } else {
-            // Fallback: owner default
             const oRes = await pool.query(
                 `SELECT id FROM owners WHERE slug = 'principal' LIMIT 1`
             );
@@ -69,11 +65,9 @@ export const registerUser = async (req: Request, res: Response) => {
             }
         }
 
-        // Hash password
         const saltRounds = 10;
         const password_hash = await bcrypt.hash(password, saltRounds);
 
-        // Insert user (con owner_id)
         const result = await pool.query(
             `INSERT INTO users (
                 full_name, national_id, phone_number, email, date_of_birth,
@@ -92,7 +86,6 @@ export const registerUser = async (req: Request, res: Response) => {
         const newUser = result.rows[0];
         console.log(`Usuario creado ID: ${newUser.id} (owner_id=${newUser.owner_id})`);
 
-        // Create wallet only for CUSTOMER/AGENT/FRANCHISE (Sellers handle cash)
         if (newUser.role !== 'SELLER') {
             await pool.query(
                 `INSERT INTO wallets (user_id, balance) VALUES ($1, $2)`,
@@ -100,21 +93,18 @@ export const registerUser = async (req: Request, res: Response) => {
             );
         }
 
-        // Send welcome email
         try {
             await sendWelcomeEmail(newUser.email, newUser.full_name);
         } catch (mailErr) {
             console.warn('Error enviando correo de bienvenida:', mailErr);
         }
 
-        // Aplicar bono de bienvenida si hay promoción activa
         try {
             await applyNewUserBonus(newUser.id);
         } catch (bonusErr) {
             console.warn('Error aplicando bono de bienvenida:', bonusErr);
         }
 
-        // Generate token for auto-login (incluye owner_id)
         const token = jwt.sign(
             { 
                 id: newUser.id, 
@@ -135,7 +125,7 @@ export const registerUser = async (req: Request, res: Response) => {
         });
     } catch (error: any) {
         console.error('Registration error details:', error);
-        if (error.code === '23505') { // Unique violation
+        if (error.code === '23505') {
             let field = 'ID, email o teléfono';
             if (error.detail.includes('email')) field = 'correo electrónico';
             if (error.detail.includes('national_id')) field = 'cédula/identificación';
@@ -169,7 +159,6 @@ export const loginUser = async (req: Request, res: Response) => {
         console.log(`Usuario encontrado: ${user.full_name} (${user.role})`);
         console.log(`Email en BD: '${user.email}'`);
 
-        // Compare password
         const passwordMatch = await bcrypt.compare(password, user.password_hash);
         console.log(`¿Contraseña coincide?: ${passwordMatch}`);
 
@@ -177,7 +166,6 @@ export const loginUser = async (req: Request, res: Response) => {
             return res.status(401).json({ error: 'Credenciales inválidas.' });
         }
 
-        // Generate JWT (incluye owner_id para que el middleware no consulte BD)
         const token = jwt.sign(
             { 
                 id: user.id, 
@@ -275,5 +263,24 @@ export const getFranchises = async (req: Request, res: Response) => {
     } catch (error) {
         console.error('Error fetching franchises:', error);
         res.status(500).json({ error: 'Error del servidor al obtener franquicias.' });
+    }
+};
+
+// ============================================================
+// 🔥 NUEVO: Endpoint PÚBLICO para el selector de dueño en /register
+// Devuelve los dueños activos (no bloqueados) con id, business_name, slug.
+// ============================================================
+export const getPublicOwners = async (req: Request, res: Response) => {
+    try {
+        const result = await pool.query(
+            `SELECT id, business_name, slug
+             FROM owners
+             WHERE is_active = TRUE AND is_blocked = FALSE
+             ORDER BY business_name ASC`
+        );
+        res.json({ owners: result.rows });
+    } catch (error) {
+        console.error('Error fetching public owners:', error);
+        res.status(500).json({ error: 'Error del servidor al obtener dueños.' });
     }
 };
