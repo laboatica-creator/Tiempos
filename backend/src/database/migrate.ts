@@ -450,7 +450,7 @@ export const runMigrations = async () => {
     console.log('✅ [Migration] Table draw_winner_audit ensured');
 
     // ============================================================
-    // 🔥 MULTI-TENANT (Fase 1 + Fase 2 piloto: owner_id en users)
+    // 🔥 MULTI-TENANT (Fase 1 + Fase 2 piloto + Fase 3.1)
     // ============================================================
 
     // OWNERS — perfil comercial del dueño (se liga a un user con role='OWNER')
@@ -581,7 +581,7 @@ export const runMigrations = async () => {
     `);
     console.log('✅ [Migration] Admin user ensured (password + permissions updated)');
 
-    // 🔥 CREAR OWNER DEFAULT (tú) + owner_settings + backfill
+    // 🔥 CREAR OWNER DEFAULT (tú) + owner_settings + backfill users
     // 1. Buscar tu user_id
     const adminRes = await client.query(`SELECT id FROM users WHERE email = 'laboatica@hotmail.com' LIMIT 1`);
     if (adminRes.rows.length > 0) {
@@ -602,7 +602,7 @@ export const runMigrations = async () => {
       if (ownerRes.rows.length > 0) {
         const ownerId = ownerRes.rows[0].id;
 
-        // 4. Crear owner_settings si no existe (con defaults + los sinpe_numbers globales actuales si los hay)
+        // 4. Crear owner_settings si no existe (con defaults)
         await client.query(`
           INSERT INTO owner_settings (owner_id)
           VALUES ($1)
@@ -611,7 +611,61 @@ export const runMigrations = async () => {
 
         // 5. Backfill: todos los users con owner_id NULL pasan a tu owner default
         await client.query(`UPDATE users SET owner_id = $1 WHERE owner_id IS NULL`, [ownerId]);
-        console.log(`✅ [Migration] Owner default ensured (id=${ownerId}) + backfill users.owner_id`);
+
+        // ============================================================
+        // 🔥 FASE 3.1: owner_id en las 8 tablas de datos restantes
+        // ============================================================
+
+        // 1) BETS
+        await client.query(`ALTER TABLE bets ADD COLUMN IF NOT EXISTS owner_id UUID NULL REFERENCES owners(id) ON DELETE SET NULL`);
+        await client.query(`UPDATE bets SET owner_id = $1 WHERE owner_id IS NULL`, [ownerId]);
+        console.log('✅ [Migration] bets.owner_id ensured + backfill');
+
+        // 2) SINPE_DEPOSITS
+        await client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS owner_id UUID NULL REFERENCES owners(id) ON DELETE SET NULL`);
+        await client.query(`UPDATE sinpe_deposits SET owner_id = $1 WHERE owner_id IS NULL`, [ownerId]);
+        console.log('✅ [Migration] sinpe_deposits.owner_id ensured + backfill');
+
+        // 3) WITHDRAWAL_REQUESTS
+        await client.query(`ALTER TABLE withdrawal_requests ADD COLUMN IF NOT EXISTS owner_id UUID NULL REFERENCES owners(id) ON DELETE SET NULL`);
+        await client.query(`UPDATE withdrawal_requests SET owner_id = $1 WHERE owner_id IS NULL`, [ownerId]);
+        console.log('✅ [Migration] withdrawal_requests.owner_id ensured + backfill');
+
+        // 4) WINNINGS
+        await client.query(`ALTER TABLE winnings ADD COLUMN IF NOT EXISTS owner_id UUID NULL REFERENCES owners(id) ON DELETE SET NULL`);
+        await client.query(`UPDATE winnings SET owner_id = $1 WHERE owner_id IS NULL`, [ownerId]);
+        console.log('✅ [Migration] winnings.owner_id ensured + backfill');
+
+        // 5) WALLET_TRANSACTIONS
+        await client.query(`ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS owner_id UUID NULL REFERENCES owners(id) ON DELETE SET NULL`);
+        await client.query(`UPDATE wallet_transactions SET owner_id = $1 WHERE owner_id IS NULL`, [ownerId]);
+        console.log('✅ [Migration] wallet_transactions.owner_id ensured + backfill');
+
+        // 6) PAYMENT_METHODS
+        // Regla: las filas del admin/globales (user_id NULL o del admin) → owner default;
+        // las de jugadores → owner de su usuario (si existe); si no, owner default.
+        await client.query(`ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS owner_id UUID NULL REFERENCES owners(id) ON DELETE SET NULL`);
+        await client.query(`
+          UPDATE payment_methods pm
+          SET owner_id = COALESCE(
+            (SELECT u.owner_id FROM users u WHERE u.id = pm.user_id),
+            $1
+          )
+          WHERE pm.owner_id IS NULL
+        `, [ownerId]);
+        console.log('✅ [Migration] payment_methods.owner_id ensured + backfill (según usuario)');
+
+        // 7) ANNOUNCEMENTS
+        await client.query(`ALTER TABLE announcements ADD COLUMN IF NOT EXISTS owner_id UUID NULL REFERENCES owners(id) ON DELETE SET NULL`);
+        await client.query(`UPDATE announcements SET owner_id = $1 WHERE owner_id IS NULL`, [ownerId]);
+        console.log('✅ [Migration] announcements.owner_id ensured + backfill');
+
+        // 8) PROMOTIONS
+        await client.query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS owner_id UUID NULL REFERENCES owners(id) ON DELETE SET NULL`);
+        await client.query(`UPDATE promotions SET owner_id = $1 WHERE owner_id IS NULL`, [ownerId]);
+        console.log('✅ [Migration] promotions.owner_id ensured + backfill');
+
+        console.log(`✅ [Migration] Owner default ensured (id=${ownerId}) + backfill users.owner_id + Fase 3.1 completa`);
       }
     }
 
