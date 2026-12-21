@@ -79,6 +79,7 @@ const admin_reports_route_1 = __importDefault(require("./routes/admin.reports.ro
 const user_route_1 = __importDefault(require("./routes/user.route"));
 const payment_route_1 = __importDefault(require("./routes/payment.route"));
 const webhook_route_1 = __importDefault(require("./routes/webhook.route"));
+const owner_route_1 = __importDefault(require("./routes/owner.route"));
 // 🔥 REGISTRAR RUTAS
 app.use('/api/webhook', webhook_route_1.default);
 app.use('/api/payment-methods', payment_route_1.default);
@@ -93,6 +94,7 @@ app.use('/api/admin/reports', admin_reports_route_1.default);
 app.use('/api/announcements', announcement_route_1.default);
 app.use('/api/admin/promotions', promotion_route_1.default);
 app.use('/api/seller', seller_route_1.default);
+app.use('/api/owner', owner_route_1.default);
 // 🔥 LOG DE VERIFICACIÓN DE RUTAS
 console.log('✅ [RUTAS REGISTRADAS]');
 console.log('   - /api/auth');
@@ -108,6 +110,7 @@ console.log('   - /api/announcements');
 console.log('   - /api/admin/promotions');
 console.log('   - /api/seller');
 console.log('   - /api/webhook');
+console.log('   - /api/owner');
 console.log('🔧 [8] Rutas cargadas');
 // PostgreSQL
 console.log('🔧 [9] Configurando PostgreSQL...');

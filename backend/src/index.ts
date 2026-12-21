@@ -76,6 +76,7 @@ import adminReportsRoutes from './routes/admin.reports.route';
 import userRoutes from './routes/user.route';
 import paymentRoutes from './routes/payment.route';
 import webhookRoutes from './routes/webhook.route';
+import ownerRoutes from './routes/owner.route';
 
 // 🔥 REGISTRAR RUTAS
 app.use('/api/webhook', webhookRoutes);
@@ -91,6 +92,7 @@ app.use('/api/admin/reports', adminReportsRoutes);
 app.use('/api/announcements', announcementRoutes);
 app.use('/api/admin/promotions', promotionRoutes);
 app.use('/api/seller', sellerRoutes);
+app.use('/api/owner', ownerRoutes);
 
 // 🔥 LOG DE VERIFICACIÓN DE RUTAS
 console.log('✅ [RUTAS REGISTRADAS]');
@@ -107,6 +109,7 @@ console.log('   - /api/announcements');
 console.log('   - /api/admin/promotions');
 console.log('   - /api/seller');
 console.log('   - /api/webhook');
+console.log('   - /api/owner');
 console.log('🔧 [8] Rutas cargadas');
 
 // PostgreSQL

@@ -19,13 +19,43 @@ const authenticateJWT = (req, res, next) => {
     const authHeader = req.headers.authorization;
     if (authHeader && authHeader.startsWith('Bearer ')) {
         const token = authHeader.split(' ')[1];
-        jsonwebtoken_1.default.verify(token, JWT_SECRET, (err, decoded) => {
+        jsonwebtoken_1.default.verify(token, JWT_SECRET, (err, decoded) => __awaiter(void 0, void 0, void 0, function* () {
             if (err) {
                 return res.status(403).json({ error: 'Token is not valid or has expired.' });
             }
             req.user = decoded;
+            // 🔥 Multi-tenant: resolver ownerId.
+            // 1. Si el JWT ya trae owner_id (tokens nuevos), usarlo directo.
+            if (decoded && typeof decoded.owner_id !== 'undefined') {
+                req.ownerId = decoded.owner_id || null;
+                return next();
+            }
+            // 2. Si no viene en el JWT (tokens viejos), consultar BD.
+            //    El ADMIN superadmin queda con ownerId = null (ve todo).
+            try {
+                const { pool } = require('../index');
+                const userRes = yield pool.query('SELECT owner_id, role, is_master FROM users WHERE id = $1', [decoded.id]);
+                if (userRes.rows.length > 0) {
+                    const u = userRes.rows[0];
+                    // Superadmin: ve todo => ownerId null
+                    if (u.role === 'ADMIN' && u.is_master) {
+                        req.ownerId = null;
+                    }
+                    else {
+                        req.ownerId = u.owner_id || null;
+                    }
+                }
+                else {
+                    req.ownerId = null;
+                }
+            }
+            catch (e) {
+                console.error('[auth.middleware] Error resolviendo ownerId:', e);
+                // No bloqueamos la petición por esto; ownerId queda null.
+                req.ownerId = null;
+            }
             next();
-        });
+        }));
     }
     else {
         res.status(401).json({ error: 'Authorization header is missing or invalid.' });

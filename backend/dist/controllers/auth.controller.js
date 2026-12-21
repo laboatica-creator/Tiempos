@@ -20,7 +20,7 @@ const email_service_1 = require("../services/email.service");
 const promotion_service_1 = require("../services/promotion.service");
 const JWT_SECRET = process.env.JWT_SECRET || 'supersecretjwtkey_tiempos_prod_2026';
 const registerUser = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
-    const { full_name, national_id, phone_number, email, date_of_birth, password, role = 'CUSTOMER', franchise_id, agent_id } = req.body;
+    const { full_name, national_id, phone_number, email, date_of_birth, password, role = 'CUSTOMER', franchise_id, agent_id, owner_slug, owner_id } = req.body;
     console.log(`Solicitud de registro para: ${email} (${role})`);
     try {
         // Validate inputs
@@ -38,14 +38,47 @@ const registerUser = (req, res) => __awaiter(void 0, void 0, void 0, function* (
         if (age < 18) {
             return res.status(400).json({ error: 'Debes ser mayor de 18 años para registrarte.' });
         }
+        // 🔥 Multi-tenant: resolver owner_id del nuevo usuario.
+        // Prioridad: owner_id explícito → owner_slug → owner default ('principal').
+        let resolvedOwnerId = null;
+        if (owner_id) {
+            const oRes = yield index_1.pool.query(`SELECT id FROM owners WHERE id = $1 AND is_active = TRUE LIMIT 1`, [owner_id]);
+            if (oRes.rows.length === 0) {
+                return res.status(400).json({ error: 'El dueño seleccionado no existe o no está activo.' });
+            }
+            resolvedOwnerId = oRes.rows[0].id;
+        }
+        else if (owner_slug) {
+            const oRes = yield index_1.pool.query(`SELECT id FROM owners WHERE slug = $1 AND is_active = TRUE LIMIT 1`, [owner_slug]);
+            if (oRes.rows.length === 0) {
+                return res.status(400).json({ error: 'El dueño seleccionado no existe o no está activo.' });
+            }
+            resolvedOwnerId = oRes.rows[0].id;
+        }
+        else {
+            // Fallback: owner default
+            const oRes = yield index_1.pool.query(`SELECT id FROM owners WHERE slug = 'principal' LIMIT 1`);
+            if (oRes.rows.length > 0) {
+                resolvedOwnerId = oRes.rows[0].id;
+            }
+        }
         // Hash password
         const saltRounds = 10;
         const password_hash = yield bcrypt_1.default.hash(password, saltRounds);
-        // Insert user
-        const result = yield index_1.pool.query(`INSERT INTO users (full_name, national_id, phone_number, email, date_of_birth, password_hash, role, franchise_id, agent_id, commission_percentage) 
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, role, email, full_name`, [full_name, national_id, phone_number, email, date_of_birth, password_hash, role, franchise_id, agent_id, role === 'SELLER' ? 10.00 : 0.00]);
+        // Insert user (con owner_id)
+        const result = yield index_1.pool.query(`INSERT INTO users (
+                full_name, national_id, phone_number, email, date_of_birth,
+                password_hash, role, franchise_id, agent_id, commission_percentage, owner_id
+             ) 
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) 
+             RETURNING id, role, email, full_name, owner_id`, [
+            full_name, national_id, phone_number, email, date_of_birth,
+            password_hash, role, franchise_id, agent_id,
+            role === 'SELLER' ? 10.00 : 0.00,
+            resolvedOwnerId
+        ]);
         const newUser = result.rows[0];
-        console.log(`Usuario creado ID: ${newUser.id}`);
+        console.log(`Usuario creado ID: ${newUser.id} (owner_id=${newUser.owner_id})`);
         // Create wallet only for CUSTOMER/AGENT/FRANCHISE (Sellers handle cash)
         if (newUser.role !== 'SELLER') {
             yield index_1.pool.query(`INSERT INTO wallets (user_id, balance) VALUES ($1, $2)`, [newUser.id, 0.00]);
@@ -64,13 +97,14 @@ const registerUser = (req, res) => __awaiter(void 0, void 0, void 0, function* (
         catch (bonusErr) {
             console.warn('Error aplicando bono de bienvenida:', bonusErr);
         }
-        // Generate token for auto-login
+        // Generate token for auto-login (incluye owner_id)
         const token = jsonwebtoken_1.default.sign({
             id: newUser.id,
             role: newUser.role,
             is_master: false,
             franchise_id: franchise_id || null,
-            agent_id: agent_id || null
+            agent_id: agent_id || null,
+            owner_id: newUser.owner_id || null
         }, JWT_SECRET, { expiresIn: '24h' });
         res.status(201).json({
             message: 'Usuario registrado exitosamente',
@@ -114,18 +148,16 @@ const loginUser = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
         if (!passwordMatch) {
             return res.status(401).json({ error: 'Credenciales inválidas.' });
         }
-        // 🔥 ELIMINADO: Verificación de session_token activa en otro dispositivo
-        // Generate JWT
+        // Generate JWT (incluye owner_id para que el middleware no consulte BD)
         const token = jsonwebtoken_1.default.sign({
             id: user.id,
             role: user.role,
             is_master: user.is_master || false,
             permissions: user.permissions || [],
             franchise_id: user.franchise_id,
-            agent_id: user.agent_id
+            agent_id: user.agent_id,
+            owner_id: user.owner_id || null
         }, JWT_SECRET, { expiresIn: '24h' });
-        // 🔥 ELIMINADO: Generar y guardar session_token en BD
-        // 🔥 Respuesta SIN session_token
         res.json({
             message: 'Login successful',
             token,
@@ -136,7 +168,8 @@ const loginUser = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
                 is_master: user.is_master || false,
                 permissions: user.permissions || [],
                 email: user.email,
-                phone: user.phone_number
+                phone: user.phone_number,
+                owner_id: user.owner_id || null
             }
         });
     }
@@ -168,8 +201,6 @@ const forgotPassword = (req, res) => __awaiter(void 0, void 0, void 0, function*
         }
         const user = result.rows[0];
         const resetToken = jsonwebtoken_1.default.sign({ id: user.id }, JWT_SECRET, { expiresIn: '1h' });
-        // Save token to DB somewhere, or since JWT is stateless, verify it on reset
-        // To be simpler and secure without schema changes, we decode the JWT on reset and compare.
         const resetLink = `${process.env.FRONTEND_URL || 'http://localhost:3000'}/reset-password?token=${resetToken}`;
         yield (0, email_service_1.sendPasswordRecoveryEmail)(user.email, resetLink);
         res.json({ message: 'Correo de recuperación enviado exitosamente.' });
