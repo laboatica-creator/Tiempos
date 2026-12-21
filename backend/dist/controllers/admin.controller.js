@@ -16,30 +16,30 @@ const getDashboardStats = (req, res) => __awaiter(void 0, void 0, void 0, functi
     try {
         const role = (_a = req.user) === null || _a === void 0 ? void 0 : _a.role;
         const userId = (_b = req.user) === null || _b === void 0 ? void 0 : _b.id;
-        // "Hoy" en Costa Rica (en-CA devuelve YYYY-MM-DD)
+        const ownerId = req.ownerId || null; // 🔥 Multi-tenant
         const timeZone = 'America/Costa_Rica';
         const today = new Date().toLocaleDateString('en-CA', { timeZone });
-        // Filtramos usando AT TIME ZONE para que el ::date coincida con la fecha en Costa Rica
         let salesQuery = `
             SELECT SUM(total_amount) as total
             FROM bets
             WHERE (created_at AT TIME ZONE 'UTC' AT TIME ZONE $2)::date = $1
               AND status != 'CANCELLED'
+              AND ($3::uuid IS NULL OR owner_id = $3)
         `;
         let winQuery = `
             SELECT SUM(amount) as total
             FROM winnings
             WHERE (created_at AT TIME ZONE 'UTC' AT TIME ZONE $2)::date = $1
+              AND ($3::uuid IS NULL OR owner_id = $3)
         `;
-        let userQuery = `SELECT COUNT(*) as total FROM users WHERE role = 'CUSTOMER'`;
-        let sinpeQuery = `SELECT COUNT(*) as total FROM sinpe_deposits WHERE status = 'PENDING'`;
-        let withdrawQuery = `SELECT COUNT(*) as total FROM withdrawal_requests WHERE status = 'PENDING'`;
-        // NUEVO: total de retiros aprobados (para mostrarlo al lado del contador de pendientes)
-        let withdrawApprovedTotalQuery = `SELECT COALESCE(SUM(amount), 0) as total FROM withdrawal_requests WHERE status = 'APPROVED'`;
-        const queryParams = [today, timeZone];
-        const noParamQuery = [];
-        const withdrawParams = [];
-        const approvedParams = [];
+        let userQuery = `SELECT COUNT(*) as total FROM users WHERE role = 'CUSTOMER' AND ($1::uuid IS NULL OR owner_id = $1)`;
+        let sinpeQuery = `SELECT COUNT(*) as total FROM sinpe_deposits WHERE status = 'PENDING' AND ($1::uuid IS NULL OR owner_id = $1)`;
+        let withdrawQuery = `SELECT COUNT(*) as total FROM withdrawal_requests WHERE status = 'PENDING' AND ($1::uuid IS NULL OR owner_id = $1)`;
+        let withdrawApprovedTotalQuery = `SELECT COALESCE(SUM(amount), 0) as total FROM withdrawal_requests WHERE status = 'APPROVED' AND ($1::uuid IS NULL OR owner_id = $1)`;
+        const queryParams = [today, timeZone, ownerId];
+        const noParamQuery = [ownerId];
+        const withdrawParams = [ownerId];
+        const approvedParams = [ownerId];
         if (role === 'FRANCHISE') {
             salesQuery = `
                 SELECT SUM(b.total_amount) as total
@@ -75,10 +75,10 @@ const getDashboardStats = (req, res) => __awaiter(void 0, void 0, void 0, functi
                 JOIN users u ON wr.user_id = u.id
                 WHERE wr.status = 'APPROVED' AND u.franchise_id = $1
             `;
-            queryParams.push(userId); // $3 para sales/win
-            noParamQuery.push(userId); // $1 para users/sinpe
-            withdrawParams.push(userId); // $1 para withdraw pending
-            approvedParams.push(userId); // $1 para approved total
+            queryParams.splice(0, queryParams.length, today, timeZone, userId);
+            noParamQuery.splice(0, noParamQuery.length, userId);
+            withdrawParams.splice(0, withdrawParams.length, userId);
+            approvedParams.splice(0, approvedParams.length, userId);
         }
         const [salesRes, winningsRes, usersRes, pendingSinpe, pendingWithdrawals, approvedWithdrawalsRes] = yield Promise.all([
             db_1.pool.query(salesQuery, queryParams),
@@ -94,7 +94,6 @@ const getDashboardStats = (req, res) => __awaiter(void 0, void 0, void 0, functi
             totalUsers: parseInt(usersRes.rows[0].total || 0),
             pendingSinpe: parseInt(pendingSinpe.rows[0].total || 0),
             pendingWithdrawals: parseInt(pendingWithdrawals.rows[0].total || 0),
-            // NUEVO CAMPO: monto total de retiros ya aprobados
             approvedWithdrawalsTotal: parseFloat(approvedWithdrawalsRes.rows[0].total || 0),
         });
     }
@@ -110,6 +109,7 @@ const getRecentTransactions = (req, res) => __awaiter(void 0, void 0, void 0, fu
         const { startDate, endDate, player, type } = req.query;
         const role = (_a = req.user) === null || _a === void 0 ? void 0 : _a.role;
         const currentUserId = (_b = req.user) === null || _b === void 0 ? void 0 : _b.id;
+        const ownerId = req.ownerId || null;
         let query = `
              SELECT wt.*, u.full_name as user_name 
              FROM wallet_transactions wt
@@ -120,6 +120,11 @@ const getRecentTransactions = (req, res) => __awaiter(void 0, void 0, void 0, fu
         if (role === 'FRANCHISE') {
             queryParams.push(currentUserId);
             query += ` AND u.franchise_id = $${queryParams.length}`;
+        }
+        else {
+            // 🔥 Multi-tenant: filtro por owner_id (si no es FRANCHISE)
+            queryParams.push(ownerId);
+            query += ` AND ($${queryParams.length}::uuid IS NULL OR wt.owner_id = $${queryParams.length})`;
         }
         if (startDate) {
             queryParams.push(startDate);
@@ -152,13 +157,23 @@ const getAllPlayers = (req, res) => __awaiter(void 0, void 0, void 0, function* 
     try {
         const role = (_a = req.user) === null || _a === void 0 ? void 0 : _a.role;
         const userId = (_b = req.user) === null || _b === void 0 ? void 0 : _b.id;
+        const ownerId = req.ownerId || null;
         let query = `
              SELECT u.id, u.full_name, u.email, u.national_id, u.phone_number, u.is_active, u.created_at, w.balance, w.bonus_balance 
              FROM users u
              LEFT JOIN wallets w ON u.id = w.user_id
-             WHERE u.role = 'CUSTOMER' ${role === 'FRANCHISE' ? 'AND u.franchise_id = $1' : ''}
-             ORDER BY u.created_at DESC`;
-        const queryParams = role === 'FRANCHISE' ? [userId] : [];
+             WHERE u.role = 'CUSTOMER'`;
+        const queryParams = [];
+        if (role === 'FRANCHISE') {
+            queryParams.push(userId);
+            query += ` AND u.franchise_id = $${queryParams.length}`;
+        }
+        else {
+            // 🔥 Multi-tenant: filtro por owner_id
+            queryParams.push(ownerId);
+            query += ` AND ($${queryParams.length}::uuid IS NULL OR u.owner_id = $${queryParams.length})`;
+        }
+        query += ` ORDER BY u.created_at DESC`;
         const result = yield db_1.pool.query(query, queryParams);
         res.json(result.rows);
     }
@@ -199,6 +214,7 @@ const deletePlayer = (req, res) => __awaiter(void 0, void 0, void 0, function* (
 exports.deletePlayer = deletePlayer;
 const getRiskExposure = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     const { lotteryType } = req.params;
+    const ownerId = req.ownerId || null;
     try {
         const drawRes = yield db_1.pool.query(`SELECT id FROM draws WHERE lottery_type = $1 AND status IN ('OPEN', 'CLOSED') ORDER BY draw_date ASC, draw_time ASC LIMIT 1`, [lotteryType]);
         if (drawRes.rows.length === 0) {
@@ -209,7 +225,8 @@ const getRiskExposure = (req, res) => __awaiter(void 0, void 0, void 0, function
              FROM bet_items bi
              JOIN bets b ON bi.bet_id = b.id
              WHERE b.draw_id = $1 AND b.status != 'CANCELLED'
-             GROUP BY bi.number`, [drawId]);
+               AND ($2::uuid IS NULL OR b.owner_id = $2)
+             GROUP BY bi.number`, [drawId, ownerId]);
         const exposureMap = {};
         exposureRes.rows.forEach(row => {
             exposureMap[row.number] = parseFloat(row.total_amount);
@@ -332,12 +349,14 @@ const updateSystemSettings = (req, res) => __awaiter(void 0, void 0, void 0, fun
 });
 exports.updateSystemSettings = updateSystemSettings;
 const getSalesReport = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    const ownerId = req.ownerId || null;
     try {
         const { startDate, endDate } = req.query;
         let query = `
             SELECT b.lottery_type, SUM(b.total_amount) as total_sales, COUNT(*) as count 
             FROM bets b
             WHERE b.status != 'CANCELLED'
+              AND ($3::uuid IS NULL OR b.owner_id = $3)
         `;
         const params = [];
         if (startDate) {
@@ -348,6 +367,11 @@ const getSalesReport = (req, res) => __awaiter(void 0, void 0, void 0, function*
             params.push(endDate);
             query += ` AND b.created_at::date <= $${params.length}`;
         }
+        // 🔥 ownerId siempre al final (posición 3 si no hay fechas, o N si hay fechas)
+        params.push(ownerId);
+        // Reemplazar $3 por el índice real de ownerId
+        const ownerIdx = params.length;
+        query = query.replace('$3::uuid', `$${ownerIdx}::uuid`).replace('b.owner_id = $3', `b.owner_id = $${ownerIdx}`);
         query += ` GROUP BY b.lottery_type ORDER BY b.lottery_type`;
         const result = yield db_1.pool.query(query, params);
         res.json(result.rows);
