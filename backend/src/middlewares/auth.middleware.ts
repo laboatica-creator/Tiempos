@@ -10,7 +10,13 @@ export interface AuthRequest extends Request {
         is_master: boolean;
         franchise_id?: string;
         agent_id?: string;
+        owner_id?: string | null;
     };
+    // 🔥 Multi-tenant: ownerId se expone a nivel raíz para uso directo en controladores.
+    // - Superadmin (ADMIN con is_master o sin owner asignado) => ownerId = null (ve todo).
+    // - OWNER => ownerId = su owner id.
+    // - CUSTOMER / SELLER / AGENT => ownerId = owner de su usuario.
+    ownerId?: string | null;
 }
 
 export const authenticateJWT = (req: AuthRequest, res: Response, next: NextFunction) => {
@@ -19,11 +25,47 @@ export const authenticateJWT = (req: AuthRequest, res: Response, next: NextFunct
     if (authHeader && authHeader.startsWith('Bearer ')) {
         const token = authHeader.split(' ')[1];
 
-        jwt.verify(token, JWT_SECRET, (err: any, decoded: any) => {
+        jwt.verify(token, JWT_SECRET, async (err: any, decoded: any) => {
             if (err) {
                 return res.status(403).json({ error: 'Token is not valid or has expired.' });
             }
+
             req.user = decoded;
+
+            // 🔥 Multi-tenant: resolver ownerId.
+            // 1. Si el JWT ya trae owner_id (tokens nuevos), usarlo directo.
+            if (decoded && typeof decoded.owner_id !== 'undefined') {
+                req.ownerId = decoded.owner_id || null;
+                return next();
+            }
+
+            // 2. Si no viene en el JWT (tokens viejos), consultar BD.
+            //    El ADMIN superadmin queda con ownerId = null (ve todo).
+            try {
+                const { pool } = require('../index');
+                const userRes = await pool.query(
+                    'SELECT owner_id, role, is_master FROM users WHERE id = $1',
+                    [decoded.id]
+                );
+
+                if (userRes.rows.length > 0) {
+                    const u = userRes.rows[0];
+
+                    // Superadmin: ve todo => ownerId null
+                    if (u.role === 'ADMIN' && u.is_master) {
+                        req.ownerId = null;
+                    } else {
+                        req.ownerId = u.owner_id || null;
+                    }
+                } else {
+                    req.ownerId = null;
+                }
+            } catch (e) {
+                console.error('[auth.middleware] Error resolviendo ownerId:', e);
+                // No bloqueamos la petición por esto; ownerId queda null.
+                req.ownerId = null;
+            }
+
             next();
         });
     } else {
