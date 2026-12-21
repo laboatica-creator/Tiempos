@@ -11,6 +11,12 @@ interface SinpeConfig {
   owner: string;
 }
 
+interface SystemLimit {
+  key: string;
+  value: any;
+  description?: string;
+}
+
 export default function AdminSettingsPage() {
   const [whatsapp, setWhatsapp] = useState('');
   const [sinpeList, setSinpeList] = useState<SinpeConfig[]>([
@@ -21,8 +27,13 @@ export default function AdminSettingsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
+  // 🔥 NUEVO: márgenes globales (system_limits)
+  const [systemLimits, setSystemLimits] = useState<SystemLimit[]>([]);
+  const [savingLimits, setSavingLimits] = useState(false);
+
   useEffect(() => {
     fetchSettings();
+    fetchSystemLimits();
   }, []);
 
   const fetchSettings = async () => {
@@ -58,6 +69,18 @@ export default function AdminSettingsPage() {
     }
   };
 
+  const fetchSystemLimits = async () => {
+    try {
+      const token = sessionStorage.getItem('token');
+      const res = await api.get('/owner/admin/system-limits', token);
+      if (res && Array.isArray(res.system_limits)) {
+        setSystemLimits(res.system_limits);
+      }
+    } catch (err) {
+      console.error('Error fetching system limits:', err);
+    }
+  };
+
   const saveSettings = async () => {
     setSaving(true);
     try {
@@ -80,6 +103,31 @@ export default function AdminSettingsPage() {
     setSinpeList(newList);
   };
 
+  // 🔥 NUEVO: actualizar valor de un system_limit
+  const updateLimitValue = (key: string, field: 'min' | 'max' | 'value', val: number) => {
+    setSystemLimits(prev => prev.map(l => {
+      if (l.key !== key) return l;
+      const newValue = { ...l.value, [field]: val };
+      return { ...l, value: newValue };
+    }));
+  };
+
+  const saveSystemLimits = async () => {
+    setSavingLimits(true);
+    try {
+      const token = sessionStorage.getItem('token');
+      for (const limit of systemLimits) {
+        await api.put(`/owner/admin/system-limits/${limit.key}`, { value: limit.value }, token);
+      }
+      alert('Márgenes globales guardados correctamente.');
+      await fetchSystemLimits();
+    } catch (err) {
+      alert('Error al guardar márgenes globales.');
+    } finally {
+      setSavingLimits(false);
+    }
+  };
+
   return (
     <ProtectedRoute role="ADMIN">
       <div className="max-w-4xl mx-auto p-10 space-y-10 animate-in fade-in duration-500">
@@ -89,7 +137,7 @@ export default function AdminSettingsPage() {
               <Link href="/admin" className="text-blue-400 hover:text-blue-300 text-sm font-bold">← Volver</Link>
             </div>
             <h1 className="text-4xl font-black text-white uppercase tracking-tighter">Configuración Global</h1>
-            <p className="text-gray-400 font-bold mt-1 uppercase text-[10px] tracking-widest">WhatsApp & SINPE para Jugadores</p>
+            <p className="text-gray-400 font-bold mt-1 uppercase text-[10px] tracking-widest">WhatsApp, SINPE y Márgenes Globales</p>
           </div>
         </header>
 
@@ -161,6 +209,70 @@ export default function AdminSettingsPage() {
             >
               {saving ? 'GUARDANDO...' : 'GUARDAR CONFIGURACIÓN'}
             </button>
+
+            {/* 🔥 NUEVO: MÁRGENES GLOBALES (SYSTEM LIMITS) */}
+            <section className="glass-panel p-8 space-y-6">
+              <h2 className="text-xl font-black text-amber-400 uppercase tracking-tight italic">Márgenes Globales (System Limits)</h2>
+              <p className="text-gray-500 text-[10px] font-bold uppercase tracking-widest">
+                Límites que los dueños no pueden superar en su configuración
+              </p>
+              {systemLimits.length === 0 ? (
+                <p className="text-gray-500 text-xs">No hay márgenes configurados.</p>
+              ) : (
+                <div className="space-y-4">
+                  {systemLimits.map((limit) => (
+                    <div key={limit.key} className="p-5 bg-white/5 border border-white/10 rounded-2xl space-y-3">
+                      <div className="flex justify-between items-center">
+                        <h3 className="text-xs font-black text-amber-400 uppercase tracking-widest">{limit.key}</h3>
+                        <span className="text-[9px] text-gray-500 font-mono">{limit.description}</span>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        {typeof limit.value?.min === 'number' && (
+                          <div className="space-y-1">
+                            <label className="text-[8px] font-bold text-gray-600 uppercase">Mínimo</label>
+                            <input
+                              type="number"
+                              value={limit.value.min}
+                              onChange={(e) => updateLimitValue(limit.key, 'min', Number(e.target.value))}
+                              className="w-full bg-black/20 border border-white/10 rounded-lg px-3 py-2 text-white text-xs"
+                            />
+                          </div>
+                        )}
+                        {typeof limit.value?.max === 'number' && (
+                          <div className="space-y-1">
+                            <label className="text-[8px] font-bold text-gray-600 uppercase">Máximo</label>
+                            <input
+                              type="number"
+                              value={limit.value.max}
+                              onChange={(e) => updateLimitValue(limit.key, 'max', Number(e.target.value))}
+                              className="w-full bg-black/20 border border-white/10 rounded-lg px-3 py-2 text-white text-xs"
+                            />
+                          </div>
+                        )}
+                        {typeof limit.value?.value === 'number' && (
+                          <div className="space-y-1 md:col-span-2">
+                            <label className="text-[8px] font-bold text-gray-600 uppercase">Valor</label>
+                            <input
+                              type="number"
+                              value={limit.value.value}
+                              onChange={(e) => updateLimitValue(limit.key, 'value', Number(e.target.value))}
+                              className="w-full bg-black/20 border border-white/10 rounded-lg px-3 py-2 text-white text-xs"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <button
+                onClick={saveSystemLimits}
+                disabled={savingLimits}
+                className="w-full py-4 bg-gradient-to-r from-amber-500 to-orange-500 text-white font-black rounded-2xl shadow-xl hover:scale-[1.01] transition-all uppercase tracking-widest active:scale-95 disabled:opacity-50"
+              >
+                {savingLimits ? 'GUARDANDO MÁRGENES...' : 'GUARDAR MÁRGENES GLOBALES'}
+              </button>
+            </section>
           </div>
         )}
       </div>
