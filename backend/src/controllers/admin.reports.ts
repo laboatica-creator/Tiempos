@@ -4,39 +4,58 @@ import { AuthRequest } from '../middlewares/auth.middleware';
 
 export const getDashboardReport = async (req: AuthRequest, res: Response) => {
     try {
+        // 🔥 Multi-tenant: ownerId = null para superadmin (ve todo), o UUID para dueño/jugador
+        const ownerId = req.ownerId || null;
+
         // "Hoy" en Costa Rica (YYYY-MM-DD)
         const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Costa_Rica' }).format(new Date());
         // "Primer día del mes actual" en Costa Rica
         const monthStart = today.substring(0, 7) + '-01';
 
-        // Usamos rangos de fecha [inicio, fin) en hora Costa Rica para no depender de
-        // cómo esté almacenado created_at (timestamp / timestamptz).
-        // Filtro: created_at >= inicio día (00:00 CR) AND created_at < inicio día siguiente (00:00 CR)
         const queries = {
             total_sales: `
                 SELECT COALESCE(SUM(total_amount), 0) AS sum
                 FROM bets
                 WHERE (created_at AT TIME ZONE 'America/Costa_Rica')::date = $1
                   AND status != 'CANCELLED'
+                  AND ($2::uuid IS NULL OR owner_id = $2)
             `,
-            total_players: `SELECT COUNT(*) as count FROM users WHERE role = 'CUSTOMER'`,
-            sinpe_deposits_count: `SELECT COUNT(*) as count FROM sinpe_deposits WHERE status = 'PENDING'`,
-            pending_withdrawals: `SELECT COUNT(*) as count FROM withdrawal_requests WHERE status = 'PENDING'`,
+            total_players: `
+                SELECT COUNT(*) as count
+                FROM users
+                WHERE role = 'CUSTOMER'
+                  AND ($1::uuid IS NULL OR owner_id = $1)
+            `,
+            sinpe_deposits_count: `
+                SELECT COUNT(*) as count
+                FROM sinpe_deposits
+                WHERE status = 'PENDING'
+                  AND ($1::uuid IS NULL OR owner_id = $1)
+            `,
+            pending_withdrawals: `
+                SELECT COUNT(*) as count
+                FROM withdrawal_requests
+                WHERE status = 'PENDING'
+                  AND ($1::uuid IS NULL OR owner_id = $1)
+            `,
             approved_withdrawals_total: `
                 SELECT COALESCE(SUM(amount), 0) AS sum
                 FROM withdrawal_requests
                 WHERE status = 'APPROVED'
+                  AND ($1::uuid IS NULL OR owner_id = $1)
             `,
             sinpe_deposits_total: `
                 SELECT COALESCE(SUM(amount), 0) AS sum
                 FROM sinpe_deposits
                 WHERE (created_at AT TIME ZONE 'America/Costa_Rica')::date = $1
                   AND status = 'APPROVED'
+                  AND ($2::uuid IS NULL OR owner_id = $2)
             `,
             total_winnings: `
                 SELECT COALESCE(SUM(amount), 0) AS sum
                 FROM winnings
                 WHERE (created_at AT TIME ZONE 'America/Costa_Rica')::date >= $1
+                  AND ($2::uuid IS NULL OR owner_id = $2)
             `
         };
 
@@ -49,13 +68,13 @@ export const getDashboardReport = async (req: AuthRequest, res: Response) => {
             sinpeTotal,
             winnings
         ] = await Promise.all([
-            pool.query(queries.total_sales, [today]),
-            pool.query(queries.total_players),
-            pool.query(queries.sinpe_deposits_count),
-            pool.query(queries.pending_withdrawals),
-            pool.query(queries.approved_withdrawals_total),
-            pool.query(queries.sinpe_deposits_total, [today]),
-            pool.query(queries.total_winnings, [monthStart])
+            pool.query(queries.total_sales, [today, ownerId]),
+            pool.query(queries.total_players, [ownerId]),
+            pool.query(queries.sinpe_deposits_count, [ownerId]),
+            pool.query(queries.pending_withdrawals, [ownerId]),
+            pool.query(queries.approved_withdrawals_total, [ownerId]),
+            pool.query(queries.sinpe_deposits_total, [today, ownerId]),
+            pool.query(queries.total_winnings, [monthStart, ownerId])
         ]);
 
         res.json({
@@ -75,6 +94,7 @@ export const getDashboardReport = async (req: AuthRequest, res: Response) => {
 
 export const getSalesReport = async (req: AuthRequest, res: Response) => {
     const { start_date, end_date } = req.query;
+    const ownerId = req.ownerId || null;
     try {
         const query = `
             SELECT 
@@ -85,10 +105,11 @@ export const getSalesReport = async (req: AuthRequest, res: Response) => {
             FROM bets
             WHERE DATE(created_at AT TIME ZONE 'America/Costa_Rica') BETWEEN $1 AND $2
                 AND status != 'CANCELLED'
+                AND ($3::uuid IS NULL OR owner_id = $3)
             GROUP BY DATE(created_at AT TIME ZONE 'America/Costa_Rica')
             ORDER BY date DESC
         `;
-        const result = await pool.query(query, [start_date, end_date]);
+        const result = await pool.query(query, [start_date, end_date, ownerId]);
         res.json(result.rows);
     } catch (err: any) {
         console.error('Sales report error:', err);
@@ -98,6 +119,7 @@ export const getSalesReport = async (req: AuthRequest, res: Response) => {
 
 export const getPlayersReport = async (req: AuthRequest, res: Response) => {
     const { start_date, end_date, status } = req.query;
+    const ownerId = req.ownerId || null;
     try {
         let query = `
             SELECT 
@@ -107,7 +129,9 @@ export const getPlayersReport = async (req: AuthRequest, res: Response) => {
                 (SELECT COUNT(*) FROM bets WHERE user_id = users.id) as total_bets,
                 (SELECT COALESCE(SUM(total_amount), 0) FROM bets WHERE user_id = users.id) as total_bet_amount
             FROM users
-            WHERE role = 'CUSTOMER' AND DATE(created_at AT TIME ZONE 'America/Costa_Rica') BETWEEN $1 AND $2
+            WHERE role = 'CUSTOMER'
+              AND DATE(created_at AT TIME ZONE 'America/Costa_Rica') BETWEEN $1 AND $2
+              AND ($3::uuid IS NULL OR owner_id = $3)
         `;
         
         if (status === 'ACTIVO') query = query.replace('WHERE', 'WHERE is_active = true AND');
@@ -115,7 +139,7 @@ export const getPlayersReport = async (req: AuthRequest, res: Response) => {
         
         query += ` ORDER BY created_at DESC`;
         
-        const result = await pool.query(query, [start_date, end_date]);
+        const result = await pool.query(query, [start_date, end_date, ownerId]);
         res.json(result.rows);
     } catch (err: any) {
         console.error('Players report error:', err);
@@ -125,6 +149,7 @@ export const getPlayersReport = async (req: AuthRequest, res: Response) => {
 
 export const getSinpeDepositsReport = async (req: AuthRequest, res: Response) => {
     const { start_date, end_date } = req.query;
+    const ownerId = req.ownerId || null;
     try {
         const query = `
             SELECT 
@@ -141,9 +166,10 @@ export const getSinpeDepositsReport = async (req: AuthRequest, res: Response) =>
             FROM sinpe_deposits sd
             JOIN users u ON sd.user_id = u.id
             WHERE DATE(sd.created_at AT TIME ZONE 'America/Costa_Rica') BETWEEN $1 AND $2
+              AND ($3::uuid IS NULL OR sd.owner_id = $3)
             ORDER BY sd.created_at DESC
         `;
-        const result = await pool.query(query, [start_date, end_date]);
+        const result = await pool.query(query, [start_date, end_date, ownerId]);
         res.json(result.rows);
     } catch (err: any) {
         console.error('Sinpe report error:', err);
@@ -153,6 +179,7 @@ export const getSinpeDepositsReport = async (req: AuthRequest, res: Response) =>
 
 export const getWithdrawalsReport = async (req: AuthRequest, res: Response) => {
     const { start_date, end_date, type } = req.query;
+    const ownerId = req.ownerId || null;
     try {
         let query = `
             SELECT 
@@ -168,6 +195,7 @@ export const getWithdrawalsReport = async (req: AuthRequest, res: Response) => {
             FROM withdrawal_requests wr
             JOIN users u ON wr.user_id = u.id
             WHERE DATE(wr.created_at AT TIME ZONE 'America/Costa_Rica') BETWEEN $1 AND $2
+              AND ($3::uuid IS NULL OR wr.owner_id = $3)
         `;
         
         if (type === 'SINPE') query += ` AND wr.method = 'SINPE'`;
@@ -175,7 +203,7 @@ export const getWithdrawalsReport = async (req: AuthRequest, res: Response) => {
         
         query += ` ORDER BY wr.created_at DESC`;
         
-        const result = await pool.query(query, [start_date, end_date]);
+        const result = await pool.query(query, [start_date, end_date, ownerId]);
         res.json(result.rows);
     } catch (err: any) {
         console.error('Withdrawals report error:', err);
@@ -185,6 +213,7 @@ export const getWithdrawalsReport = async (req: AuthRequest, res: Response) => {
 
 export const getWinnersReport = async (req: AuthRequest, res: Response) => {
     const { start_date, end_date } = req.query;
+    const ownerId = req.ownerId || null;
     try {
         const query = `
             SELECT 
@@ -203,9 +232,10 @@ export const getWinnersReport = async (req: AuthRequest, res: Response) => {
             JOIN users u ON w.user_id = u.id
             JOIN draws d ON w.draw_id = d.id
             WHERE DATE(w.created_at AT TIME ZONE 'America/Costa_Rica') BETWEEN $1 AND $2
+              AND ($3::uuid IS NULL OR w.owner_id = $3)
             ORDER BY w.created_at DESC
         `;
-        const result = await pool.query(query, [start_date, end_date]);
+        const result = await pool.query(query, [start_date, end_date, ownerId]);
         res.json(result.rows);
     } catch (err: any) {
         console.error('Winners report error:', err);
