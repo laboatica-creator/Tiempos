@@ -52,19 +52,24 @@ export const createSinpeRecharge = async (req: AuthRequest, res: Response) => {
                 return res.status(400).json({ error: '⚠️ Esta referencia fue RECHAZADA anteriormente. Contacte al administrador.' });
             }
         }
+
+        // 🔥 Multi-tenant: obtener owner_id del usuario que recarga
+        const userRes = await pool.query(`SELECT owner_id FROM users WHERE id = $1`, [userId]);
+        const ownerId = userRes.rows.length > 0 ? userRes.rows[0].owner_id : null;
         
         await pool.query(
             `INSERT INTO sinpe_deposits (
                 user_id, amount, reference_number, bank_name, status,
                 telefono_emisor, telefono_receptor, nombre_emisor, nombre_receptor,
-                concepto, banco_detectado, third_party_alert, ocr_texto_completo
-            ) VALUES ($1, $2, $3, $4, 'PENDING', $5, $6, $7, $8, $9, $10, $11, $12)`,
+                concepto, banco_detectado, third_party_alert, ocr_texto_completo, owner_id
+            ) VALUES ($1, $2, $3, $4, 'PENDING', $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
             [
                 userId, amount, reference_number, bank_name || 'SINPE MOVIL',
                 telefono_emisor || null, telefono_receptor || null,
                 nombre_emisor || null, nombre_receptor || null,
                 concepto || null, banco_detectado || null,
-                third_party_alert || false, ocr_texto_completo || null
+                third_party_alert || false, ocr_texto_completo || null,
+                ownerId
             ]
         );
         res.status(201).json({ message: 'Recarga reportada' });
@@ -87,6 +92,11 @@ export const requestWithdrawal = async (req: AuthRequest, res: Response) => {
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
+
+        // 🔥 Multi-tenant: obtener owner_id del usuario
+        const userRes = await client.query(`SELECT owner_id FROM users WHERE id = $1`, [userId]);
+        const ownerId = userRes.rows.length > 0 ? userRes.rows[0].owner_id : null;
+
         const walletRes = await client.query('SELECT id, balance FROM wallets WHERE user_id = $1 FOR UPDATE', [userId]);
         const wallet = walletRes.rows[0];
 
@@ -97,13 +107,13 @@ export const requestWithdrawal = async (req: AuthRequest, res: Response) => {
         await client.query('UPDATE wallets SET balance = balance - $1 WHERE id = $2', [amount, wallet.id]);
         
         await client.query(
-            `INSERT INTO wallet_transactions (wallet_id, type, amount, description) VALUES ($1, 'WITHDRAW', $2, $3)`,
-            [wallet.id, amount, `Retiro solicitado vía ${method}`]
+            `INSERT INTO wallet_transactions (wallet_id, type, amount, description, owner_id) VALUES ($1, 'WITHDRAW', $2, $3, $4)`,
+            [wallet.id, amount, `Retiro solicitado vía ${method}`, ownerId]
         );
 
         await client.query(
-            `INSERT INTO withdrawal_requests (user_id, amount, method, details, status) VALUES ($1, $2, $3, $4, 'PENDING')`,
-            [userId, amount, method, details]
+            `INSERT INTO withdrawal_requests (user_id, amount, method, details, status, owner_id) VALUES ($1, $2, $3, $4, 'PENDING', $5)`,
+            [userId, amount, method, details, ownerId]
         );
 
         await client.query('COMMIT');
@@ -116,7 +126,6 @@ export const requestWithdrawal = async (req: AuthRequest, res: Response) => {
     }
 };
 
-// 🔥 CORREGIDO: Elimina duplicados por banco y teléfono
 export const getPaymentMethods = async (req: AuthRequest, res: Response) => {
     try {
         const userId = req.user?.id;
@@ -140,8 +149,6 @@ export const getPaymentMethods = async (req: AuthRequest, res: Response) => {
     }
 };
 
-// 🔥 NUEVO: Endpoint PÚBLICO que devuelve los números SINPE configurados por el admin
-// (clave 'sinpe_numbers' en system_settings). No requiere autenticación.
 export const getPublicSinpeNumbers = async (req: AuthRequest, res: Response) => {
     try {
         const result = await pool.query(
@@ -157,7 +164,6 @@ export const getPublicSinpeNumbers = async (req: AuthRequest, res: Response) => 
                 console.error('Error parsing sinpe_numbers:', e);
             }
         }
-        // Solo devolvemos opciones que tengan número (descarta filas vacías)
         const sinpeNumbers = list
             .filter((s: any) => s && s.number && String(s.number).trim() !== '')
             .map((s: any) => ({
@@ -172,13 +178,11 @@ export const getPublicSinpeNumbers = async (req: AuthRequest, res: Response) => 
     }
 };
 
-// 🔥 CORREGIDO: Verifica si ya existe antes de insertar
 export const addPaymentMethod = async (req: AuthRequest, res: Response) => {
     try {
         const userId = req.user?.id;
         const { type, bank_name, phone_number, account_number } = req.body;
         
-        // Verificar si ya existe un método de pago con el mismo banco y teléfono
         const existing = await pool.query(
             `SELECT id FROM payment_methods 
              WHERE bank_name = $1 AND phone_number = $2 AND (user_id = $3 OR user_id IS NULL)`,
@@ -188,11 +192,15 @@ export const addPaymentMethod = async (req: AuthRequest, res: Response) => {
         if (existing.rows.length > 0) {
             return res.status(400).json({ error: 'Este método de pago ya está registrado' });
         }
+
+        // 🔥 Multi-tenant: obtener owner_id del usuario
+        const userRes = await pool.query(`SELECT owner_id FROM users WHERE id = $1`, [userId]);
+        const ownerId = userRes.rows.length > 0 ? userRes.rows[0].owner_id : null;
         
         await pool.query(
-            `INSERT INTO payment_methods (user_id, type, bank_name, phone_number, account_number) 
-             VALUES ($1, $2, $3, $4, $5)`,
-            [userId, type, bank_name, phone_number, account_number]
+            `INSERT INTO payment_methods (user_id, type, bank_name, phone_number, account_number, owner_id) 
+             VALUES ($1, $2, $3, $4, $5, $6)`,
+            [userId, type, bank_name, phone_number, account_number, ownerId]
         );
         res.status(201).json({ message: 'Método de pago agregado correctamente.' });
     } catch (error) {
@@ -266,9 +274,9 @@ export const approveRecharge = async (req: AuthRequest, res: Response) => {
         );
 
         await client.query(
-            `INSERT INTO wallet_transactions (wallet_id, type, amount, description, reference_id) 
-             VALUES ($1, 'DEPOSIT', $2, 'SINPE Recharge Approved', $3)`,
-            [walletRes.rows[0].id, recharge.amount, rechargeId]
+            `INSERT INTO wallet_transactions (wallet_id, type, amount, description, reference_id, owner_id) 
+             VALUES ($1, 'DEPOSIT', $2, 'SINPE Recharge Approved', $3, $4)`,
+            [walletRes.rows[0].id, recharge.amount, rechargeId, recharge.owner_id || null]
         );
 
         await client.query('COMMIT');
@@ -300,6 +308,7 @@ export const getPendingRecharges = async (req: AuthRequest, res: Response) => {
     try {
         const role = req.user?.role;
         const userId = req.user?.id;
+        const ownerId = req.ownerId || null; // 🔥 Multi-tenant
         let query = `
             SELECT sd.*, u.full_name as user_name, u.phone_number, u.email 
             FROM sinpe_deposits sd 
@@ -311,7 +320,9 @@ export const getPendingRecharges = async (req: AuthRequest, res: Response) => {
             query += ` AND u.franchise_id = $1`;
             params.push(userId);
         } else {
-            query += ` AND u.franchise_id IS NULL`;
+            // 🔥 Multi-tenant: si ownerId es null (superadmin) ve todo, si no, filtra
+            params.push(ownerId);
+            query += ` AND ($${params.length}::uuid IS NULL OR sd.owner_id = $${params.length})`;
         }
         query += ` ORDER BY sd.created_at DESC`;
         const result = await pool.query(query, params);
@@ -332,15 +343,19 @@ export const adjustWalletBalance = async (req: AuthRequest, res: Response) => {
         if (walletRes.rows.length === 0) throw new Error('Wallet not found');
         const walletId = walletRes.rows[0].id;
 
+        // 🔥 Multi-tenant: obtener owner_id del usuario afectado
+        const userRes = await client.query(`SELECT owner_id FROM users WHERE id = $1`, [userId]);
+        const ownerId = userRes.rows.length > 0 ? userRes.rows[0].owner_id : null;
+
         await client.query(
             `UPDATE wallets SET ${balanceField} = ${balanceField} + $1, updated_at = NOW() WHERE id = $2`,
             [type === 'CREDIT' ? amount : -amount, walletId]
         );
 
         await client.query(
-            `INSERT INTO wallet_transactions (wallet_id, type, amount, description) 
-             VALUES ($1, $2, $3, $4)`,
-            [walletId, target_balance === 'bonus' ? 'BONUS' : (type === 'CREDIT' ? 'DEPOSIT' : 'WITHDRAW'), amount, description]
+            `INSERT INTO wallet_transactions (wallet_id, type, amount, description, owner_id) 
+             VALUES ($1, $2, $3, $4, $5)`,
+            [walletId, target_balance === 'bonus' ? 'BONUS' : (type === 'CREDIT' ? 'DEPOSIT' : 'WITHDRAW'), amount, description, ownerId]
         );
 
         await client.query('COMMIT');
@@ -356,11 +371,15 @@ export const adjustWalletBalance = async (req: AuthRequest, res: Response) => {
 
 export const getPendingWithdrawals = async (req: AuthRequest, res: Response) => {
     try {
+        const ownerId = req.ownerId || null; // 🔥 Multi-tenant
         const result = await pool.query(
             `SELECT wr.*, u.full_name, u.phone_number, u.email 
              FROM withdrawal_requests wr 
              JOIN users u ON wr.user_id = u.id 
-             WHERE wr.status = 'PENDING' ORDER BY wr.created_at DESC`
+             WHERE wr.status = 'PENDING'
+               AND ($1::uuid IS NULL OR wr.owner_id = $1)
+             ORDER BY wr.created_at DESC`,
+            [ownerId]
         );
         res.json(result.rows);
     } catch (error) {
@@ -384,9 +403,9 @@ export const approveWithdrawal = async (req: AuthRequest, res: Response) => {
         if (status === 'REJECTED') {
             await client.query(`UPDATE wallets SET balance = balance + $1 WHERE user_id = $2`, [withdrawal.amount, withdrawal.user_id]);
             await client.query(
-                `INSERT INTO wallet_transactions (wallet_id, type, amount, description) 
-                 SELECT id, 'REFUND', $1, 'Retiro RECHAZADO - Reembolso' FROM wallets WHERE user_id = $2`,
-                [withdrawal.amount, withdrawal.user_id]
+                `INSERT INTO wallet_transactions (wallet_id, type, amount, description, owner_id) 
+                 SELECT id, 'REFUND', $1, 'Retiro RECHAZADO - Reembolso', $2 FROM wallets WHERE user_id = $3`,
+                [withdrawal.amount, withdrawal.owner_id || null, withdrawal.user_id]
             );
         }
 
