@@ -88,11 +88,15 @@ export const placeBet = async (req: AuthRequest, res: Response) => {
             [balanceUsed, bonusUsed, totalAmount, userId]
         );
 
-        // 3. Crear Apuesta
+        // 🔥 Multi-tenant: obtener owner_id del usuario para guardarlo en bets y wallet_transactions
+        const userOwnerRes = await client.query(`SELECT owner_id FROM users WHERE id = $1`, [userId]);
+        const ownerId = userOwnerRes.rows.length > 0 ? userOwnerRes.rows[0].owner_id : null;
+
+        // 3. Crear Apuesta (con owner_id)
         const betTicketRes = await client.query(
-            `INSERT INTO bets (user_id, draw_id, total_amount, bonus_amount, status, payment_method) 
-             VALUES ($1, $2, $3, $4, 'ACTIVE', 'wallet') RETURNING id`,
-            [userId, draw_id, totalAmount, bonusUsed]
+            `INSERT INTO bets (user_id, draw_id, total_amount, bonus_amount, status, payment_method, owner_id) 
+             VALUES ($1, $2, $3, $4, 'ACTIVE', 'wallet', $5) RETURNING id`,
+            [userId, draw_id, totalAmount, bonusUsed, ownerId]
         );
         const betId = betTicketRes.rows[0].id;
 
@@ -109,9 +113,9 @@ export const placeBet = async (req: AuthRequest, res: Response) => {
         }
 
         await client.query(
-            `INSERT INTO wallet_transactions (wallet_id, type, amount, description, reference_id) 
-             VALUES ((SELECT id FROM wallets WHERE user_id = $1), 'BET', $2, $3, $4)`,
-            [userId, totalAmount, `Apuesta: ${draw.lottery_type} ${draw.draw_time}`, betId]
+            `INSERT INTO wallet_transactions (wallet_id, type, amount, description, reference_id, owner_id) 
+             VALUES ((SELECT id FROM wallets WHERE user_id = $1), 'BET', $2, $3, $4, $5)`,
+            [userId, totalAmount, `Apuesta: ${draw.lottery_type} ${draw.draw_time}`, betId, ownerId]
         );
 
         await client.query('COMMIT');
@@ -129,9 +133,6 @@ export const getUserBets = async (req: AuthRequest, res: Response) => {
         const userId = req.user?.id;
         const { date } = req.query;
         
-        // 🔥 FIX: Usamos la zona horaria de Costa Rica para comparar la fecha
-        // (antes usaba b.created_at::date que dependía de UTC/sesión y fallaba
-        // para apuestas hechas por la tarde/noche hora CR).
         let query = `
             SELECT b.*, d.lottery_type, d.draw_date, d.draw_time,
             (SELECT json_agg(bi.*) FROM bet_items bi WHERE bi.bet_id = b.id) as items

@@ -74,17 +74,20 @@ const placeBet = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
         const bonusUsed = Math.min(Number(wallet.bonus_balance), totalAmount);
         const balanceUsed = totalAmount - bonusUsed;
         yield client.query(`UPDATE wallets SET balance = balance - $1, bonus_balance = bonus_balance - $2, total_bets = total_bets + $3 WHERE user_id = $4`, [balanceUsed, bonusUsed, totalAmount, userId]);
-        // 3. Crear Apuesta
-        const betTicketRes = yield client.query(`INSERT INTO bets (user_id, draw_id, total_amount, bonus_amount, status, payment_method) 
-             VALUES ($1, $2, $3, $4, 'ACTIVE', 'wallet') RETURNING id`, [userId, draw_id, totalAmount, bonusUsed]);
+        // 🔥 Multi-tenant: obtener owner_id del usuario para guardarlo en bets y wallet_transactions
+        const userOwnerRes = yield client.query(`SELECT owner_id FROM users WHERE id = $1`, [userId]);
+        const ownerId = userOwnerRes.rows.length > 0 ? userOwnerRes.rows[0].owner_id : null;
+        // 3. Crear Apuesta (con owner_id)
+        const betTicketRes = yield client.query(`INSERT INTO bets (user_id, draw_id, total_amount, bonus_amount, status, payment_method, owner_id) 
+             VALUES ($1, $2, $3, $4, 'ACTIVE', 'wallet', $5) RETURNING id`, [userId, draw_id, totalAmount, bonusUsed, ownerId]);
         const betId = betTicketRes.rows[0].id;
         for (const b of bets) {
             yield client.query(`INSERT INTO bet_items (bet_id, number, amount, status) VALUES ($1, $2, $3, 'PENDING')`, [betId, b.number, b.amount]);
             yield client.query(`INSERT INTO draw_exposure (draw_id, number, current_exposure) VALUES ($1, $2, $3)
                  ON CONFLICT (draw_id, number) DO UPDATE SET current_exposure = draw_exposure.current_exposure + $3`, [draw_id, b.number, b.amount]);
         }
-        yield client.query(`INSERT INTO wallet_transactions (wallet_id, type, amount, description, reference_id) 
-             VALUES ((SELECT id FROM wallets WHERE user_id = $1), 'BET', $2, $3, $4)`, [userId, totalAmount, `Apuesta: ${draw.lottery_type} ${draw.draw_time}`, betId]);
+        yield client.query(`INSERT INTO wallet_transactions (wallet_id, type, amount, description, reference_id, owner_id) 
+             VALUES ((SELECT id FROM wallets WHERE user_id = $1), 'BET', $2, $3, $4, $5)`, [userId, totalAmount, `Apuesta: ${draw.lottery_type} ${draw.draw_time}`, betId, ownerId]);
         yield client.query('COMMIT');
         res.status(201).json({ message: '¡Apuesta exitosa!', bet_id: betId });
     }
@@ -102,9 +105,6 @@ const getUserBets = (req, res) => __awaiter(void 0, void 0, void 0, function* ()
     try {
         const userId = (_a = req.user) === null || _a === void 0 ? void 0 : _a.id;
         const { date } = req.query;
-        // 🔥 FIX: Usamos la zona horaria de Costa Rica para comparar la fecha
-        // (antes usaba b.created_at::date que dependía de UTC/sesión y fallaba
-        // para apuestas hechas por la tarde/noche hora CR).
         let query = `
             SELECT b.*, d.lottery_type, d.draw_date, d.draw_time,
             (SELECT json_agg(bi.*) FROM bet_items bi WHERE bi.bet_id = b.id) as items
