@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import { api } from '@/lib/api';
 import { useSearchParams } from 'next/navigation';
 import Logo from '@/components/Logo';
@@ -33,7 +33,7 @@ interface Billing {
   paid_at?: string | null;
 }
 
-export default function AdminCommissionsPage() {
+function CommissionsContent() {
   const searchParams = useSearchParams();
   const initialOwnerId = searchParams.get('owner_id') || '';
 
@@ -70,7 +70,6 @@ export default function AdminCommissionsPage() {
       const res = await api.get('/owner/admin/owners', token);
       if (res && Array.isArray(res.owners)) {
         setOwners(res.owners);
-        // Si no hay owner seleccionado, seleccionar el primero
         if (!selectedOwnerId && res.owners.length > 0) {
           setSelectedOwnerId(res.owners[0].id);
         }
@@ -271,5 +270,17 @@ export default function AdminCommissionsPage() {
         </p>
       </footer>
     </main>
+  );
+}
+
+export default function AdminCommissionsPage() {
+  return (
+    <Suspense fallback={
+      <main className="min-h-screen bg-[#0f172a] p-8 flex items-center justify-center">
+        <p className="text-white text-sm font-black uppercase tracking-widest">Cargando...</p>
+      </main>
+    }>
+      <CommissionsContent />
+    </Suspense>
   );
 }
