@@ -105,7 +105,8 @@ export default function WalletPage() {
         
         if (startDate && endDate) {
             filtered = filtered.filter(tx => {
-                const txDate = tx.created_at.split('T')[0];
+                // 🔥 FIX: usar fecha en zona Costa Rica (antes usaba split('T')[0] que es UTC)
+                const txDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Costa_Rica' }).format(new Date(tx.created_at));
                 return txDate >= startDate && txDate <= endDate;
             });
         }
