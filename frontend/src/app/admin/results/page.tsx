@@ -14,6 +14,19 @@ interface Draw {
     is_settled: boolean;
 }
 
+// 🔥 NUEVO: metadatos por tipo de lotería
+const LOTTERY_ORDER = ['TICA', 'NICA', 'PANAMA', 'DOMINICANA'] as const;
+
+const lotteryMeta = (type: string): { label: string; emoji: string } => {
+    switch (type) {
+        case 'TICA': return { label: 'TICA', emoji: '🇨🇷' };
+        case 'NICA': return { label: 'NICA', emoji: '🇳🇮' };
+        case 'PANAMA': return { label: 'PANAMEÑA', emoji: '🌴' };
+        case 'DOMINICANA': return { label: 'DOMINICANA', emoji: '🇩🇴' };
+        default: return { label: type, emoji: '🎲' };
+    }
+};
+
 export default function AdminResultsPage() {
     const [draws, setDraws] = useState<Draw[]>([]);
     const [loading, setLoading] = useState(true);
@@ -169,13 +182,11 @@ export default function AdminResultsPage() {
         }
     };
 
-    const ticaDraws = draws.filter(d => d.lottery_type === 'TICA').sort((a, b) => a.draw_time.localeCompare(b.draw_time));
-    const nicaDraws = draws.filter(d => d.lottery_type === 'NICA').sort((a, b) => a.draw_time.localeCompare(b.draw_time));
-
     const DrawCard = ({ draw }: { draw: Draw }) => {
         const isExpanded = selectedDrawId === draw.id;
         const hasWinner = draw.winning_number !== null;
         const isSettled = draw.is_settled;
+        const meta = lotteryMeta(draw.lottery_type);
 
         return (
             <div 
@@ -186,16 +197,14 @@ export default function AdminResultsPage() {
                 }`}
             >
                 <div className="absolute inset-0 flex items-center justify-center opacity-5 pointer-events-none">
-                    <span className="text-8xl">
-                        {draw.lottery_type === 'TICA' ? '🇨🇷' : '🇳🇮'}
-                    </span>
+                    <span className="text-8xl">{meta.emoji}</span>
                 </div>
 
                 <div className="relative z-10">
                     <div className="flex justify-between items-center mb-3">
                         <div>
                             <p className="text-white font-black text-lg">
-                                {draw.lottery_type === 'TICA' ? '🇨🇷 TICA' : '🇳🇮 NICA'}
+                                {meta.emoji} {meta.label}
                             </p>
                             <p className="text-gray-400 text-sm font-bold">{draw.draw_time}</p>
                             <p className="text-gray-500 text-xs">{formatDrawDate(draw.draw_date)}</p>
@@ -289,6 +298,17 @@ export default function AdminResultsPage() {
         );
     }
 
+    // 🔥 Agrupar sorteos por tipo de lotería (orden fijo)
+    const groupedDraws: Record<string, Draw[]> = {};
+    LOTTERY_ORDER.forEach(t => { groupedDraws[t] = []; });
+    draws.forEach(d => {
+        if (!groupedDraws[d.lottery_type]) groupedDraws[d.lottery_type] = [];
+        groupedDraws[d.lottery_type].push(d);
+    });
+    Object.keys(groupedDraws).forEach(k => {
+        groupedDraws[k].sort((a, b) => a.draw_time.localeCompare(b.draw_time));
+    });
+
     return (
         <main className="min-h-screen bg-gradient-to-br from-gray-900 to-gray-800 p-4">
             <div className="max-w-6xl mx-auto">
@@ -351,40 +371,30 @@ export default function AdminResultsPage() {
                     <p className="text-white font-black text-2xl">{formatDrawDate(filterDate)}</p>
                 </div>
 
+                {/* 🔥 Una sección por cada tipo de lotería */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div>
-                        <div className="flex items-center gap-2 mb-4 pb-2 border-b border-white/10">
-                            <span className="text-3xl">🇨🇷</span>
-                            <h2 className="text-white font-black text-xl uppercase">TICA</h2>
-                            <span className="text-gray-500 text-sm ml-auto">{ticaDraws.length} sorteos</span>
-                        </div>
-                        <div className="space-y-4">
-                            {ticaDraws.length === 0 ? (
-                                <div className="bg-white/5 border border-white/10 rounded-2xl p-8 text-center">
-                                    <p className="text-gray-400">No hay sorteos TICA para esta fecha</p>
+                    {Object.keys(groupedDraws).map(lotteryType => {
+                        const meta = lotteryMeta(lotteryType);
+                        const list = groupedDraws[lotteryType];
+                        return (
+                            <div key={lotteryType}>
+                                <div className="flex items-center gap-2 mb-4 pb-2 border-b border-white/10">
+                                    <span className="text-3xl">{meta.emoji}</span>
+                                    <h2 className="text-white font-black text-xl uppercase">{meta.label}</h2>
+                                    <span className="text-gray-500 text-sm ml-auto">{list.length} sorteos</span>
                                 </div>
-                            ) : (
-                                ticaDraws.map(draw => <DrawCard key={draw.id} draw={draw} />)
-                            )}
-                        </div>
-                    </div>
-
-                    <div>
-                        <div className="flex items-center gap-2 mb-4 pb-2 border-b border-white/10">
-                            <span className="text-3xl">🇳🇮</span>
-                            <h2 className="text-white font-black text-xl uppercase">NICA</h2>
-                            <span className="text-gray-500 text-sm ml-auto">{nicaDraws.length} sorteos</span>
-                        </div>
-                        <div className="space-y-4">
-                            {nicaDraws.length === 0 ? (
-                                <div className="bg-white/5 border border-white/10 rounded-2xl p-8 text-center">
-                                    <p className="text-gray-400">No hay sorteos NICA para esta fecha</p>
+                                <div className="space-y-4">
+                                    {list.length === 0 ? (
+                                        <div className="bg-white/5 border border-white/10 rounded-2xl p-8 text-center">
+                                            <p className="text-gray-400">No hay sorteos {meta.label} para esta fecha</p>
+                                        </div>
+                                    ) : (
+                                        list.map(draw => <DrawCard key={draw.id} draw={draw} />)
+                                    )}
                                 </div>
-                            ) : (
-                                nicaDraws.map(draw => <DrawCard key={draw.id} draw={draw} />)
-                            )}
-                        </div>
-                    </div>
+                            </div>
+                        );
+                    })}
                 </div>
 
                 <div className="text-center mt-8 pt-4 border-t border-white/10">
@@ -401,7 +411,7 @@ export default function AdminResultsPage() {
                         </h3>
                         <p className="text-gray-300 text-sm mb-4">
                             {isCorrection 
-                                ? `Sorteo: ${currentDrawForAction.lottery_type} - ${currentDrawForAction.draw_time}\nNúmero actual: ${currentDrawForAction.winning_number}`
+                                ? `Sorteo: ${lotteryMeta(currentDrawForAction.lottery_type).label} - ${currentDrawForAction.draw_time}\nNúmero actual: ${currentDrawForAction.winning_number}`
                                 : `El horario de gracia (1 hora después del sorteo) ha expirado. Ingrese su contraseña de administrador.`
                             }
                         </p>
