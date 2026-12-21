@@ -12,6 +12,7 @@ interface Stats {
   pendingSinpe: number;
   pendingWithdrawals: number;
   sinpeTotal: number;
+  approvedWithdrawalsTotal: number;
 }
 
 export default function AdminDashboardPage() {
@@ -21,7 +22,8 @@ export default function AdminDashboardPage() {
     totalUsers: 0,
     pendingSinpe: 0,
     pendingWithdrawals: 0,
-    sinpeTotal: 0
+    sinpeTotal: 0,
+    approvedWithdrawalsTotal: 0
   });
   const [chartData, setChartData] = useState<any[]>([]);
   const [draws, setDraws] = useState<any[]>([]);
@@ -51,7 +53,8 @@ export default function AdminDashboardPage() {
           totalUsers: Number(statsData.total_players || 0),
           pendingSinpe: Number(statsData.sinpe_deposits_count || 0),
           pendingWithdrawals: Number(statsData.pending_withdrawals || 0),
-          sinpeTotal: Number(statsData.sinpe_deposits_total || 0)
+          sinpeTotal: Number(statsData.sinpe_deposits_total || 0),
+          approvedWithdrawalsTotal: Number(statsData.approved_withdrawals_total || 0)
         });
         setChartData(statsData.chart_data || []);
       } else if (statsData.error) {
@@ -75,7 +78,7 @@ export default function AdminDashboardPage() {
     { label: 'Jugadores', value: stats.totalUsers, icon: '👥', color: 'from-purple-500 to-purple-700' },
     { label: 'Premios Mes', value: stats.todayWinnings, icon: '🏆', color: 'from-amber-500 to-amber-700', prefix: '₡' },
     { label: 'SINPE Pendientes', value: stats.pendingSinpe, icon: '🕒', color: 'from-red-500 to-rose-700', link: '/admin/recharges', alert: stats.pendingSinpe > 0 },
-    { label: 'Retiros Pendientes', value: stats.pendingWithdrawals, icon: '💸', color: 'from-orange-500 to-orange-700', link: '/admin/withdrawals', alert: stats.pendingWithdrawals > 0 }
+    { label: 'Retiros Pendientes', value: stats.pendingWithdrawals, icon: '💸', color: 'from-orange-500 to-orange-700', link: '/admin/withdrawals', alert: stats.pendingWithdrawals > 0, extraText: `| ₡${stats.approvedWithdrawalsTotal.toLocaleString()}` }
   ];
 
   // 🔥 QUICK ACTIONS MODIFICADO: Eliminado "Gestionar Jugadores", agregado "Gestión de Vendedores"
@@ -119,11 +122,16 @@ export default function AdminDashboardPage() {
           <div key={i} className={`relative overflow-hidden group p-5 rounded-3xl border border-white/5 bg-gradient-to-br transition-all hover:scale-[1.03] ${card.alert ? 'animate-pulse border-red-500/50 shadow-[0_0_20px_rgba(239,68,68,0.1)]' : ''}`}>
              <div className={`absolute top-0 right-0 w-20 h-20 bg-gradient-to-br ${card.color} opacity-20 blur-2xl group-hover:scale-150 transition-transform`}></div>
              <p className="text-[9px] font-black text-gray-500 uppercase tracking-widest mb-1">{card.label}</p>
-             <div className="flex items-end gap-1">
+             <div className="flex items-end gap-1 flex-wrap">
                 <span className="text-white text-lg font-black">{card.prefix || ''}</span>
                 <span className="text-white text-2xl font-black tracking-tighter">
                     {loading ? '...' : card.value.toLocaleString()}
                 </span>
+                {card.extraText && (
+                  <span className="text-[10px] font-black text-orange-300 tracking-tighter ml-1">
+                    {loading ? '' : card.extraText}
+                  </span>
+                )}
              </div>
              <div className="mt-3 flex justify-between items-center">
                 <span className="text-2xl opacity-40 group-hover:opacity-100 transition-opacity">{card.icon}</span>
