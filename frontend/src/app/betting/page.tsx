@@ -21,9 +21,15 @@ interface CartItem {
 
 const BET_AMOUNTS = [200, 500, 1000, 5000];
 
+// 🔥 NUEVO: etiqueta visible para el tipo de lotería (PANAMA -> PANAMEÑA)
+const lotteryLabel = (type: string) => {
+    if (type === 'PANAMA') return 'PANAMEÑA';
+    return type;
+};
+
 export default function BettingPage() {
     const [draws, setDraws] = useState<Draw[]>([]);
-    const [selectedLottery, setSelectedLottery] = useState<'TICA' | 'NICA'>('TICA');
+    const [selectedLottery, setSelectedLottery] = useState<'TICA' | 'NICA' | 'PANAMA'>('TICA');
     const [selectedDraw, setSelectedDraw] = useState<Draw | null>(null);
     const [selectedNumbers, setSelectedNumbers] = useState<Set<string>>(new Set());
     const [selectedAmount, setSelectedAmount] = useState<number>(200);
@@ -137,7 +143,7 @@ export default function BettingPage() {
         
         const newItem: CartItem = {
             draw_id: selectedDraw.id,
-            draw_info: `${selectedDraw.lottery_type} - ${formatDrawDate(selectedDraw.draw_date)} ${selectedDraw.draw_time}`,
+            draw_info: `${lotteryLabel(selectedDraw.lottery_type)} - ${formatDrawDate(selectedDraw.draw_date)} ${selectedDraw.draw_time}`,
             numbers: Array.from(selectedNumbers).sort(),
             amount: selectedAmount
         };
@@ -249,11 +255,11 @@ export default function BettingPage() {
                     </div>
                 </div>
 
-                {/* Botones TICA / NICA */}
-                <div className="flex gap-4 mb-6">
+                {/* 🔥 Botones TICA / NICA / PANAMEÑA — 3 columnas en escritorio y móvil */}
+                <div className="grid grid-cols-3 gap-2 md:gap-4 mb-6">
                     <button
                         onClick={() => setSelectedLottery('TICA')}
-                        className={`flex-1 py-4 rounded-2xl font-black text-xl uppercase transition-all ${
+                        className={`py-3 md:py-4 rounded-2xl font-black text-sm md:text-xl uppercase transition-all ${
                             selectedLottery === 'TICA'
                                 ? 'bg-gradient-to-r from-emerald-600 to-emerald-500 text-white shadow-lg'
                                 : 'bg-white/5 text-gray-400 border border-white/10'
@@ -263,13 +269,23 @@ export default function BettingPage() {
                     </button>
                     <button
                         onClick={() => setSelectedLottery('NICA')}
-                        className={`flex-1 py-4 rounded-2xl font-black text-xl uppercase transition-all ${
+                        className={`py-3 md:py-4 rounded-2xl font-black text-sm md:text-xl uppercase transition-all ${
                             selectedLottery === 'NICA'
                                 ? 'bg-gradient-to-r from-emerald-600 to-emerald-500 text-white shadow-lg'
                                 : 'bg-white/5 text-gray-400 border border-white/10'
                         }`}
                     >
                         🎲 NICA
+                    </button>
+                    <button
+                        onClick={() => setSelectedLottery('PANAMA')}
+                        className={`py-3 md:py-4 rounded-2xl font-black text-sm md:text-xl uppercase transition-all ${
+                            selectedLottery === 'PANAMA'
+                                ? 'bg-gradient-to-r from-emerald-600 to-emerald-500 text-white shadow-lg'
+                                : 'bg-white/5 text-gray-400 border border-white/10'
+                        }`}
+                    >
+                        🌴 PANAMEÑA
                     </button>
                 </div>
 
@@ -314,7 +330,7 @@ export default function BettingPage() {
                                 >
                                     <div className="flex justify-between items-center">
                                         <div>
-                                            <p className="text-white font-bold">{draw.lottery_type}</p>
+                                            <p className="text-white font-bold">{lotteryLabel(draw.lottery_type)}</p>
                                             <p className="text-gray-400 text-sm">{draw.draw_time}</p>
                                         </div>
                                         <span className={`text-xs px-2 py-1 rounded-full ${
@@ -340,7 +356,7 @@ export default function BettingPage() {
                                 <div>
                                     <p className="text-gray-400 text-xs">Sorteo seleccionado</p>
                                     <p className="text-white font-bold">
-                                        {selectedDraw.lottery_type} - {formatDrawDate(selectedDraw.draw_date)} {selectedDraw.draw_time}
+                                        {lotteryLabel(selectedDraw.lottery_type)} - {formatDrawDate(selectedDraw.draw_date)} {selectedDraw.draw_time}
                                     </p>
                                 </div>
                                 <span className={`text-xs px-2 py-1 rounded-full ${
