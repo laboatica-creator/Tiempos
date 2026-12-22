@@ -14,7 +14,6 @@ interface Draw {
     is_settled: boolean;
 }
 
-// 🔥 NUEVO: metadatos por tipo de lotería
 const LOTTERY_ORDER = ['TICA', 'NICA', 'PANAMA', 'DOMINICANA'] as const;
 
 const lotteryMeta = (type: string): { label: string; emoji: string } => {
@@ -42,6 +41,11 @@ export default function AdminResultsPage() {
     const [showPasswordModal, setShowPasswordModal] = useState(false);
     const [currentDrawForAction, setCurrentDrawForAction] = useState<Draw | null>(null);
     const [isCorrection, setIsCorrection] = useState(false);
+
+    // 🆕 Modal de cancelación
+    const [showCancelModal, setShowCancelModal] = useState(false);
+    const [cancelPassword, setCancelPassword] = useState('');
+    const [cancelDrawTarget, setCancelDrawTarget] = useState<Draw | null>(null);
 
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Costa_Rica' });
     const [filterDate, setFilterDate] = useState(today);
@@ -94,7 +98,6 @@ export default function AdminResultsPage() {
         if (esCorreccion) {
             setShowPasswordModal(true);
         } else {
-            // Verificar si está fuera de horario (después de 1 hora)
             const ahora = new Date();
             const horaSorteo = new Date(`${draw.draw_date}T${draw.draw_time}:00`);
             const horaGracia = new Date(horaSorteo.getTime() + 60 * 60 * 1000);
@@ -103,7 +106,6 @@ export default function AdminResultsPage() {
             if (fueraDeTiempo) {
                 setShowPasswordModal(true);
             } else {
-                // Dentro de horario, mostrar input de número directamente
                 setSelectedDrawId(draw.id);
                 setWinningNumber('');
             }
@@ -182,18 +184,62 @@ export default function AdminResultsPage() {
         }
     };
 
+    // 🆕 Abrir modal de cancelación
+    const openCancelModal = (draw: Draw) => {
+        setCancelDrawTarget(draw);
+        setCancelPassword('');
+        setShowCancelModal(true);
+    };
+
+    // 🆕 Ejecutar cancelación con contraseña
+    const handleCancelDraw = async () => {
+        if (!cancelDrawTarget) return;
+        if (!cancelPassword) {
+            setMessage({ type: 'error', text: 'Debe ingresar la contraseña del administrador' });
+            return;
+        }
+
+        setSubmitting(true);
+        setMessage(null);
+
+        try {
+            const token = sessionStorage.getItem('token');
+            const response = await api.post(`/draws/${cancelDrawTarget.id}/cancel`, {
+                admin_password: cancelPassword
+            }, token);
+
+            if (response.error) {
+                setMessage({ type: 'error', text: response.error });
+            } else {
+                setMessage({ type: 'success', text: response.message || '✅ Sorteo cancelado y apuestas reembolsadas' });
+                setShowCancelModal(false);
+                setCancelDrawTarget(null);
+                setCancelPassword('');
+                fetchDraws();
+            }
+        } catch (err) {
+            setMessage({ type: 'error', text: 'Error al cancelar el sorteo' });
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
     const DrawCard = ({ draw }: { draw: Draw }) => {
         const isExpanded = selectedDrawId === draw.id;
         const hasWinner = draw.winning_number !== null;
         const isSettled = draw.is_settled;
+        const isCancelled = draw.status === 'CANCELLED';
         const meta = lotteryMeta(draw.lottery_type);
+        const canCancel = !isCancelled && draw.status !== 'FINISHED' && !isSettled;
 
         return (
             <div 
                 className={`bg-white/5 border rounded-2xl p-4 transition-all relative overflow-hidden ${
-                    hasWinner 
-                        ? 'border-green-500/30 bg-green-500/5' 
-                        : 'border-yellow-500/30 bg-yellow-500/5'
+                    isCancelled
+                        ? 'border-red-500/30 bg-red-500/5'
+                        : hasWinner 
+                            ? 'border-green-500/30 bg-green-500/5' 
+                            : 'border-yellow-500/30 bg-yellow-500/5'
                 }`}
             >
                 <div className="absolute inset-0 flex items-center justify-center opacity-5 pointer-events-none">
@@ -209,7 +255,12 @@ export default function AdminResultsPage() {
                             <p className="text-gray-400 text-sm font-bold">{draw.draw_time}</p>
                             <p className="text-gray-500 text-xs">{formatDrawDate(draw.draw_date)}</p>
                         </div>
-                        {hasWinner && (
+                        {isCancelled && (
+                            <span className="text-xs bg-red-500/20 text-red-400 px-3 py-1 rounded-full font-black">
+                                CANCELADO
+                            </span>
+                        )}
+                        {!isCancelled && hasWinner && (
                             <div className="text-right">
                                 <p className="text-emerald-400 text-2xl font-black">{draw.winning_number}</p>
                                 <p className={`text-xs ${isSettled ? 'text-green-400' : 'text-yellow-400'}`}>
@@ -217,14 +268,14 @@ export default function AdminResultsPage() {
                                 </p>
                             </div>
                         )}
-                        {!hasWinner && (
+                        {!isCancelled && !hasWinner && (
                             <span className="text-xs bg-yellow-500/20 text-yellow-400 px-3 py-1 rounded-full">
                                 Pendiente
                             </span>
                         )}
                     </div>
 
-                    {!hasWinner && !isExpanded && (
+                    {!isCancelled && !hasWinner && !isExpanded && (
                         <button
                             onClick={() => openWinnerModal(draw)}
                             className="w-full py-3 bg-gradient-to-r from-emerald-600 to-emerald-500 rounded-xl text-white font-bold text-sm"
@@ -233,7 +284,7 @@ export default function AdminResultsPage() {
                         </button>
                     )}
 
-                    {!hasWinner && isExpanded && (
+                    {!isCancelled && !hasWinner && isExpanded && (
                         <div className="space-y-3 mt-2">
                             <input
                                 type="text"
@@ -265,7 +316,7 @@ export default function AdminResultsPage() {
                         </div>
                     )}
 
-                    {hasWinner && (
+                    {!isCancelled && hasWinner && (
                         <div className="flex gap-3 mt-3">
                             <button
                                 onClick={() => openWinnerModal(draw)}
@@ -285,6 +336,17 @@ export default function AdminResultsPage() {
                             )}
                         </div>
                     )}
+
+                    {/* 🆕 Botón Cancelar sorteo (solo admin, solo sorteos abiertos) */}
+                    {canCancel && (
+                        <button
+                            onClick={() => openCancelModal(draw)}
+                            disabled={submitting}
+                            className="w-full mt-3 py-2 bg-red-600/20 border border-red-500/50 text-red-400 rounded-xl font-bold text-sm"
+                        >
+                            🚫 Cancelar Sorteo
+                        </button>
+                    )}
                 </div>
             </div>
         );
@@ -298,7 +360,6 @@ export default function AdminResultsPage() {
         );
     }
 
-    // 🔥 Agrupar sorteos por tipo de lotería (orden fijo)
     const groupedDraws: Record<string, Draw[]> = {};
     LOTTERY_ORDER.forEach(t => { groupedDraws[t] = []; });
     draws.forEach(d => {
@@ -371,7 +432,6 @@ export default function AdminResultsPage() {
                     <p className="text-white font-black text-2xl">{formatDrawDate(filterDate)}</p>
                 </div>
 
-                {/* 🔥 Una sección por cada tipo de lotería */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     {Object.keys(groupedDraws).map(lotteryType => {
                         const meta = lotteryMeta(lotteryType);
@@ -402,7 +462,7 @@ export default function AdminResultsPage() {
                 </div>
             </div>
 
-            {/* Modal para contraseña (corrección o fuera de horario) */}
+            {/* Modal contraseña (corrección / fuera de horario) */}
             {showPasswordModal && currentDrawForAction && (
                 <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
                     <div className="bg-[#1e293b] rounded-2xl p-6 max-w-md w-full">
@@ -459,6 +519,49 @@ export default function AdminResultsPage() {
                                 className="flex-1 py-2 bg-emerald-600 rounded-xl text-white font-bold disabled:opacity-50"
                             >
                                 {submitting ? 'Procesando...' : 'Confirmar'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* 🆕 Modal de cancelación de sorteo */}
+            {showCancelModal && cancelDrawTarget && (
+                <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
+                    <div className="bg-[#1e293b] rounded-2xl p-6 max-w-md w-full">
+                        <h3 className="text-white font-black text-lg mb-4">
+                            🚫 Cancelar Sorteo
+                        </h3>
+                        <p className="text-gray-300 text-sm mb-4">
+                            Sorteo: <span className="font-bold text-white">{lotteryMeta(cancelDrawTarget.lottery_type).label} - {cancelDrawTarget.draw_time}</span><br />
+                            Fecha: {formatDrawDate(cancelDrawTarget.draw_date)}<br /><br />
+                            <span className="text-red-400 font-bold">⚠️ Esta acción devolverá automáticamente todas las apuestas a los jugadores y NO se puede deshacer.</span>
+                        </p>
+                        <input
+                            type="password"
+                            placeholder="Contraseña del administrador"
+                            value={cancelPassword}
+                            onChange={(e) => setCancelPassword(e.target.value)}
+                            className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white mb-4"
+                            autoFocus
+                        />
+                        <div className="flex gap-3">
+                            <button
+                                onClick={() => {
+                                    setShowCancelModal(false);
+                                    setCancelDrawTarget(null);
+                                    setCancelPassword('');
+                                }}
+                                className="flex-1 py-2 bg-white/10 rounded-xl text-gray-400"
+                            >
+                                No cancelar
+                            </button>
+                            <button
+                                onClick={handleCancelDraw}
+                                disabled={submitting || !cancelPassword}
+                                className="flex-1 py-2 bg-red-600 rounded-xl text-white font-bold disabled:opacity-50"
+                            >
+                                {submitting ? 'Cancelando...' : 'Sí, cancelar sorteo'}
                             </button>
                         </div>
                     </div>

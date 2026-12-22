@@ -155,7 +155,6 @@ export const setWinningNumber = async (req: AuthRequest, res: Response) => {
             );
             
             for (const winner of previousWinners.rows) {
-                // 🔥 Multi-tenant: obtener owner_id del usuario para el wallet_transaction de reversión
                 const userOwnerRes = await client.query(`SELECT owner_id FROM users WHERE id = $1`, [winner.user_id]);
                 const winnerOwnerId = userOwnerRes.rows.length > 0 ? userOwnerRes.rows[0].owner_id : null;
 
@@ -207,7 +206,6 @@ export const setWinningNumber = async (req: AuthRequest, res: Response) => {
         
         for (const item of winningBets.rows) {
             const prize = Number(item.amount) * PAYOUT_MULTIPLIER;
-            // 🔥 Multi-tenant: usar owner_id del bet (o del usuario como fallback)
             const ownerId = item.bet_owner_id || null;
             
             if (item.payment_method !== 'cash') {
@@ -224,7 +222,6 @@ export const setWinningNumber = async (req: AuthRequest, res: Response) => {
                 );
             }
             
-            // 🔥 Multi-tenant: guardar owner_id en winnings
             await client.query(
                 `INSERT INTO winnings (bet_item_id, user_id, draw_id, amount, owner_id) VALUES ($1, $2, $3, $4, $5)`,
                 [item.id, item.user_id, drawId, prize, ownerId]
@@ -275,13 +272,33 @@ export const setWinningNumber = async (req: AuthRequest, res: Response) => {
 
 export const cancelDraw = async (req: AuthRequest, res: Response) => {
     const { drawId } = req.params;
+    const { admin_password } = req.body;
+    const userId = req.user?.id;
     const client = await pool.connect();
     try {
+        if (!admin_password || typeof admin_password !== 'string') {
+            return res.status(400).json({ error: 'Se requiere la contraseña del administrador.' });
+        }
+
+        // Validar contraseña del admin autenticado
+        const adminCheck = await client.query(
+            `SELECT password_hash FROM users WHERE id = $1 AND role = 'ADMIN'`,
+            [userId]
+        );
+        if (adminCheck.rows.length === 0) {
+            return res.status(403).json({ error: 'No autorizado. Solo administradores.' });
+        }
+        const isValidPassword = await bcrypt.compare(admin_password, adminCheck.rows[0].password_hash);
+        if (!isValidPassword) {
+            return res.status(403).json({ error: 'Contraseña de administrador incorrecta.' });
+        }
+
         await client.query('BEGIN');
 
         const drawRes = await client.query(`SELECT status FROM draws WHERE id = $1 FOR UPDATE`, [drawId]);
         if (drawRes.rows.length === 0) throw new Error('Draw not found');
         if (drawRes.rows[0].status === 'FINISHED') throw new Error('Cannot cancel a finished draw');
+        if (drawRes.rows[0].status === 'CANCELLED') throw new Error('El sorteo ya está cancelado');
 
         await client.query(`UPDATE draws SET status = 'CANCELLED', updated_at = NOW() WHERE id = $1`, [drawId]);
 
@@ -291,7 +308,6 @@ export const cancelDraw = async (req: AuthRequest, res: Response) => {
             const bonusRefund = Number(bet.bonus_amount);
             const balanceRefund = Number(bet.total_amount) - bonusRefund;
 
-            // 🔥 Multi-tenant: obtener owner_id del usuario para el refund
             const userOwnerRes = await client.query(`SELECT owner_id FROM users WHERE id = $1`, [bet.user_id]);
             const betOwnerId = userOwnerRes.rows.length > 0 ? userOwnerRes.rows[0].owner_id : null;
 
@@ -301,7 +317,7 @@ export const cancelDraw = async (req: AuthRequest, res: Response) => {
             );
 
             await client.query(`UPDATE bets SET status = 'CANCELLED' WHERE id = $1`, [bet.id]);
-            
+
             await client.query(
                 `INSERT INTO wallet_transactions (wallet_id, type, amount, description, reference_id, owner_id) 
                  SELECT id, 'REFUND', $1, 'Sorteo Cancelado - Reembolso', $2, $3 FROM wallets WHERE user_id = $4`,
