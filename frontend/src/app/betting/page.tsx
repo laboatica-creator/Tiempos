@@ -21,7 +21,6 @@ interface CartItem {
 
 const BET_AMOUNTS = [200, 500, 1000, 5000];
 
-// 🔥 Etiqueta visible para el tipo de lotería
 const lotteryLabel = (type: string) => {
     if (type === 'PANAMA') return 'PANAMEÑA';
     if (type === 'DOMINICANA') return 'DOMINICANA';
@@ -116,6 +115,11 @@ export default function BettingPage() {
     };
 
     const handleDrawClick = (draw: Draw) => {
+        // 🆕 No permitir entrar si está cancelado
+        if (draw.status === 'CANCELLED') {
+            alert('Este sorteo fue cancelado.');
+            return;
+        }
         setSelectedDraw(draw);
         setShowNumberGrid(true);
         setSelectedNumbers(new Set());
@@ -137,6 +141,10 @@ export default function BettingPage() {
 
     const handleAddToCart = () => {
         if (!selectedDraw) return;
+        if (selectedDraw.status === 'CANCELLED') {
+            alert('Este sorteo fue cancelado.');
+            return;
+        }
         if (selectedNumbers.size === 0) {
             alert('Seleccione al menos un número');
             return;
@@ -241,7 +249,6 @@ export default function BettingPage() {
     return (
         <main className="min-h-screen bg-gradient-to-br from-gray-900 to-gray-800 p-4 pb-32">
             <div className="max-w-4xl mx-auto">
-                {/* Header con saldo y hora */}
                 <div className="flex justify-between items-center mb-6 p-4 bg-white/5 rounded-2xl">
                     <div>
                         <p className="text-gray-400 text-xs">Saldo disponible</p>
@@ -256,7 +263,6 @@ export default function BettingPage() {
                     </div>
                 </div>
 
-                {/* 🔥 Botones TICA / NICA / PANAMEÑA / DOMINICANA — 2x2 en móvil, 4 columnas en escritorio */}
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-2 md:gap-3 mb-6">
                     <button
                         onClick={() => setSelectedLottery('TICA')}
@@ -300,7 +306,6 @@ export default function BettingPage() {
                     </button>
                 </div>
 
-                {/* Pestañas de fechas (próximos 7 días) */}
                 {availableDates.length > 0 && !showNumberGrid && (
                     <div className="mb-6">
                         <p className="text-gray-400 text-xs mb-2">Fechas disponibles</p>
@@ -322,7 +327,6 @@ export default function BettingPage() {
                     </div>
                 )}
 
-                {/* Lista de sorteos para la fecha seleccionada */}
                 {!showNumberGrid && selectedDate && (
                     <div className="space-y-3 mb-6">
                         <p className="text-gray-400 text-xs mb-2">
@@ -333,35 +337,45 @@ export default function BettingPage() {
                                 <p className="text-gray-400">No hay sorteos disponibles para esta fecha</p>
                             </div>
                         ) : (
-                            drawsForDate.map(draw => (
-                                <button
-                                    key={draw.id}
-                                    onClick={() => handleDrawClick(draw)}
-                                    className="w-full p-4 bg-white/5 border border-white/10 rounded-2xl text-left hover:bg-white/10 transition-all"
-                                >
-                                    <div className="flex justify-between items-center">
-                                        <div>
-                                            <p className="text-white font-bold">{lotteryLabel(draw.lottery_type)}</p>
-                                            <p className="text-gray-400 text-sm">{draw.draw_time}</p>
+                            drawsForDate.map(draw => {
+                                const isCancelled = draw.status === 'CANCELLED';
+                                return (
+                                    <button
+                                        key={draw.id}
+                                        onClick={() => handleDrawClick(draw)}
+                                        disabled={isCancelled}
+                                        className={`w-full p-4 rounded-2xl text-left transition-all ${
+                                            isCancelled
+                                                ? 'bg-red-500/5 border border-red-500/30 cursor-not-allowed'
+                                                : 'bg-white/5 border border-white/10 hover:bg-white/10'
+                                        }`}
+                                    >
+                                        <div className="flex justify-between items-center">
+                                            <div>
+                                                <p className={`font-bold ${isCancelled ? 'text-red-400 line-through' : 'text-white'}`}>
+                                                    {lotteryLabel(draw.lottery_type)}
+                                                </p>
+                                                <p className="text-gray-400 text-sm">{draw.draw_time}</p>
+                                            </div>
+                                            <span className={`text-xs px-2 py-1 rounded-full font-black ${
+                                                isCancelled
+                                                    ? 'bg-red-500/20 text-red-400'
+                                                    : draw.status === 'OPEN'
+                                                        ? 'bg-green-500/20 text-green-400'
+                                                        : 'bg-yellow-500/20 text-yellow-400'
+                                            }`}>
+                                                {isCancelled ? 'CANCELADO' : draw.status === 'OPEN' ? 'ABIERTO' : 'CERRADO'}
+                                            </span>
                                         </div>
-                                        <span className={`text-xs px-2 py-1 rounded-full ${
-                                            draw.status === 'OPEN' 
-                                                ? 'bg-green-500/20 text-green-400' 
-                                                : 'bg-yellow-500/20 text-yellow-400'
-                                        }`}>
-                                            {draw.status === 'OPEN' ? 'ABIERTO' : 'CERRADO'}
-                                        </span>
-                                    </div>
-                                </button>
-                            ))
+                                    </button>
+                                );
+                            })
                         )}
                     </div>
                 )}
 
-                {/* Grid de números (aparece solo cuando se selecciona un sorteo) */}
                 {showNumberGrid && selectedDraw && (
                     <>
-                        {/* Información del sorteo seleccionado */}
                         <div className="bg-white/5 border border-white/10 rounded-2xl p-4 mb-6">
                             <div className="flex justify-between items-center">
                                 <div>
@@ -370,17 +384,18 @@ export default function BettingPage() {
                                         {lotteryLabel(selectedDraw.lottery_type)} - {formatDrawDate(selectedDraw.draw_date)} {selectedDraw.draw_time}
                                     </p>
                                 </div>
-                                <span className={`text-xs px-2 py-1 rounded-full ${
-                                    selectedDraw.status === 'OPEN' 
-                                        ? 'bg-green-500/20 text-green-400' 
-                                        : 'bg-yellow-500/20 text-yellow-400'
+                                <span className={`text-xs px-2 py-1 rounded-full font-black ${
+                                    selectedDraw.status === 'CANCELLED'
+                                        ? 'bg-red-500/20 text-red-400'
+                                        : selectedDraw.status === 'OPEN'
+                                            ? 'bg-green-500/20 text-green-400'
+                                            : 'bg-yellow-500/20 text-yellow-400'
                                 }`}>
-                                    {selectedDraw.status === 'OPEN' ? 'ABIERTO' : 'CERRADO'}
+                                    {selectedDraw.status === 'CANCELLED' ? 'CANCELADO' : selectedDraw.status === 'OPEN' ? 'ABIERTO' : 'CERRADO'}
                                 </span>
                             </div>
                         </div>
 
-                        {/* Parrilla de números 00-99 (7 columnas) */}
                         <div className="bg-white/5 border border-white/10 rounded-2xl p-4 mb-6">
                             <div className="flex justify-between items-center mb-4">
                                 <h2 className="text-white font-black uppercase text-sm">Selecciona números (00-99)</h2>
@@ -412,7 +427,6 @@ export default function BettingPage() {
                             </div>
                         </div>
 
-                        {/* Montos por número */}
                         <div className="bg-white/5 border border-white/10 rounded-2xl p-4 mb-6">
                             <p className="text-gray-400 text-xs mb-3">Monto por número</p>
                             <div className="flex gap-3">
@@ -432,7 +446,6 @@ export default function BettingPage() {
                             </div>
                         </div>
 
-                        {/* Resumen de números seleccionados */}
                         {selectedNumbers.size > 0 && (
                             <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-2xl p-4 mb-6">
                                 <p className="text-gray-300 text-xs mb-2">Números seleccionados:</p>
@@ -449,7 +462,6 @@ export default function BettingPage() {
                             </div>
                         )}
 
-                        {/* Botón Agregar jugada */}
                         <button
                             onClick={handleAddToCart}
                             disabled={selectedNumbers.size === 0}
@@ -458,7 +470,6 @@ export default function BettingPage() {
                             + AGREGAR JUGADA ({selectedNumbers.size} números)
                         </button>
 
-                        {/* Botón para volver a la lista de sorteos */}
                         <button
                             onClick={() => {
                                 setShowNumberGrid(false);
@@ -471,7 +482,6 @@ export default function BettingPage() {
                     </>
                 )}
 
-                {/* Carrito de jugadas */}
                 {cart.length > 0 && (
                     <div className="bg-white/5 border border-white/10 rounded-2xl p-4 mb-6">
                         <h2 className="text-white font-black uppercase text-sm mb-3">📋 Mis jugadas ({cart.length})</h2>
@@ -505,7 +515,6 @@ export default function BettingPage() {
                     </div>
                 )}
 
-                {/* Botón confirmar apuesta */}
                 {cart.length > 0 && (
                     <button
                         onClick={handleConfirmBet}
