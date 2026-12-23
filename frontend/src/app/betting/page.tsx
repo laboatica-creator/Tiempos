@@ -10,6 +10,9 @@ interface Draw {
     draw_date: string;
     draw_time: string;
     status: string;
+    description?: string | null;
+    is_extraordinary?: boolean;
+    price_per_number?: number | null;
 }
 
 interface CartItem {
@@ -29,7 +32,7 @@ const lotteryLabel = (type: string) => {
 
 export default function BettingPage() {
     const [draws, setDraws] = useState<Draw[]>([]);
-    const [selectedLottery, setSelectedLottery] = useState<'TICA' | 'NICA' | 'PANAMA' | 'DOMINICANA'>('TICA');
+    const [selectedLottery, setSelectedLottery] = useState<'TICA' | 'NICA' | 'PANAMA' | 'DOMINICANA' | 'EXTRA'>('TICA');
     const [selectedDraw, setSelectedDraw] = useState<Draw | null>(null);
     const [selectedNumbers, setSelectedNumbers] = useState<Set<string>>(new Set());
     const [selectedAmount, setSelectedAmount] = useState<number>(200);
@@ -41,6 +44,10 @@ export default function BettingPage() {
     const [showNumberGrid, setShowNumberGrid] = useState(false);
     const [selectedDate, setSelectedDate] = useState<string>('');
     const [availableDates, setAvailableDates] = useState<string[]>([]);
+
+    const todayCR = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Costa_Rica' });
+
+    const hasExtras = draws.some(d => d.is_extraordinary && d.draw_date >= todayCR);
 
     useEffect(() => {
         fetchData();
@@ -55,16 +62,25 @@ export default function BettingPage() {
             const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Costa_Rica' });
             
             const maxDate = new Date();
-            maxDate.setDate(maxDate.getDate() + 7);
+            maxDate.setDate(maxDate.getDate() + 400);
             const maxDateStr = maxDate.toLocaleDateString('en-CA', { timeZone: 'America/Costa_Rica' });
             
-            const lotteryDraws = draws.filter(d => 
-                d.lottery_type === selectedLottery && 
-                d.draw_date >= today && 
-                d.draw_date <= maxDateStr
-            );
+            let lotteryDraws: Draw[];
+            if (selectedLottery === 'EXTRA') {
+                lotteryDraws = draws.filter(d => 
+                    d.is_extraordinary === true && 
+                    d.draw_date >= today
+                );
+            } else {
+                lotteryDraws = draws.filter(d => 
+                    d.lottery_type === selectedLottery && 
+                    d.draw_date >= today && 
+                    d.draw_date <= maxDateStr &&
+                    !d.is_extraordinary
+                );
+            }
             
-            const dates = [...new Set(lotteryDraws.map(d => d.draw_date))].sort();
+            const dates: string[] = [...new Set(lotteryDraws.map(d => d.draw_date))].sort();
             setAvailableDates(dates);
             if (dates.length > 0 && !selectedDate) {
                 setSelectedDate(dates[0]);
@@ -74,7 +90,10 @@ export default function BettingPage() {
 
     useEffect(() => {
         if (selectedDate && selectedLottery) {
-            const draw = draws.find(d => d.lottery_type === selectedLottery && d.draw_date === selectedDate);
+            const draw = draws.find(d => 
+                d.draw_date === selectedDate && 
+                (selectedLottery === 'EXTRA' ? d.is_extraordinary === true : d.lottery_type === selectedLottery && !d.is_extraordinary)
+            );
             if (draw) {
                 setSelectedDraw(draw);
             } else {
@@ -115,7 +134,6 @@ export default function BettingPage() {
     };
 
     const handleDrawClick = (draw: Draw) => {
-        // 🆕 No permitir entrar si está cancelado
         if (draw.status === 'CANCELLED') {
             alert('Este sorteo fue cancelado.');
             return;
@@ -123,6 +141,9 @@ export default function BettingPage() {
         setSelectedDraw(draw);
         setShowNumberGrid(true);
         setSelectedNumbers(new Set());
+        if (draw.is_extraordinary && draw.price_per_number) {
+            setSelectedAmount(Number(draw.price_per_number));
+        }
     };
 
     const handleNumberClick = (number: string) => {
@@ -152,7 +173,9 @@ export default function BettingPage() {
         
         const newItem: CartItem = {
             draw_id: selectedDraw.id,
-            draw_info: `${lotteryLabel(selectedDraw.lottery_type)} - ${formatDrawDate(selectedDraw.draw_date)} ${selectedDraw.draw_time}`,
+            draw_info: selectedDraw.is_extraordinary
+                ? `🎁 ${selectedDraw.description || 'Extraordinario'} - ${formatDrawDate(selectedDraw.draw_date)} ${selectedDraw.draw_time}`
+                : `${lotteryLabel(selectedDraw.lottery_type)} - ${formatDrawDate(selectedDraw.draw_date)} ${selectedDraw.draw_time}`,
             numbers: Array.from(selectedNumbers).sort(),
             amount: selectedAmount
         };
@@ -231,8 +254,8 @@ export default function BettingPage() {
     const getDrawsForSelectedDate = () => {
         if (!selectedDate) return [];
         return draws.filter(d => 
-            d.lottery_type === selectedLottery && 
-            d.draw_date === selectedDate
+            d.draw_date === selectedDate && 
+            (selectedLottery === 'EXTRA' ? d.is_extraordinary === true : d.lottery_type === selectedLottery && !d.is_extraordinary)
         );
     };
 
@@ -263,7 +286,7 @@ export default function BettingPage() {
                     </div>
                 </div>
 
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-2 md:gap-3 mb-6">
+                <div className={`grid gap-2 md:gap-3 mb-6 ${hasExtras ? 'grid-cols-2 md:grid-cols-5' : 'grid-cols-2 md:grid-cols-4'}`}>
                     <button
                         onClick={() => setSelectedLottery('TICA')}
                         className={`py-3 md:py-4 rounded-2xl font-black text-xs md:text-base uppercase transition-all ${
@@ -304,6 +327,18 @@ export default function BettingPage() {
                     >
                         🇩🇴 DOMINICANA
                     </button>
+                    {hasExtras && (
+                        <button
+                            onClick={() => setSelectedLottery('EXTRA')}
+                            className={`py-3 md:py-4 rounded-2xl font-black text-xs md:text-base uppercase transition-all ${
+                                selectedLottery === 'EXTRA'
+                                    ? 'bg-gradient-to-r from-purple-600 to-purple-500 text-white shadow-lg'
+                                    : 'bg-purple-500/10 text-purple-400 border border-purple-500/30'
+                            }`}
+                        >
+                            🎁 EXTRA
+                        </button>
+                    )}
                 </div>
 
                 {availableDates.length > 0 && !showNumberGrid && (
@@ -330,11 +365,11 @@ export default function BettingPage() {
                 {!showNumberGrid && selectedDate && (
                     <div className="space-y-3 mb-6">
                         <p className="text-gray-400 text-xs mb-2">
-                            Sorteos del {formatDrawDate(selectedDate)}
+                            {selectedLottery === 'EXTRA' ? 'Sorteos extraordinarios' : `Sorteos del ${formatDrawDate(selectedDate)}`}
                         </p>
                         {drawsForDate.length === 0 ? (
                             <div className="bg-white/5 border border-white/10 rounded-2xl p-8 text-center">
-                                <p className="text-gray-400">No hay sorteos disponibles para esta fecha</p>
+                                <p className="text-gray-400">No hay sorteos disponibles</p>
                             </div>
                         ) : (
                             drawsForDate.map(draw => {
@@ -347,15 +382,20 @@ export default function BettingPage() {
                                         className={`w-full p-4 rounded-2xl text-left transition-all ${
                                             isCancelled
                                                 ? 'bg-red-500/5 border border-red-500/30 cursor-not-allowed'
-                                                : 'bg-white/5 border border-white/10 hover:bg-white/10'
+                                                : draw.is_extraordinary
+                                                    ? 'bg-purple-500/5 border border-purple-500/30 hover:bg-purple-500/10'
+                                                    : 'bg-white/5 border border-white/10 hover:bg-white/10'
                                         }`}
                                     >
                                         <div className="flex justify-between items-center">
-                                            <div>
-                                                <p className={`font-bold ${isCancelled ? 'text-red-400 line-through' : 'text-white'}`}>
-                                                    {lotteryLabel(draw.lottery_type)}
+                                            <div className="flex-1">
+                                                <p className={`font-bold ${isCancelled ? 'text-red-400 line-through' : draw.is_extraordinary ? 'text-purple-400' : 'text-white'}`}>
+                                                    {draw.is_extraordinary ? `🎁 ${draw.description || 'Sorteo Extraordinario'}` : lotteryLabel(draw.lottery_type)}
                                                 </p>
                                                 <p className="text-gray-400 text-sm">{draw.draw_time}</p>
+                                                {draw.is_extraordinary && draw.price_per_number && (
+                                                    <p className="text-purple-400 text-xs font-black mt-1">₡{Number(draw.price_per_number).toLocaleString()} por número</p>
+                                                )}
                                             </div>
                                             <span className={`text-xs px-2 py-1 rounded-full font-black ${
                                                 isCancelled
@@ -376,12 +416,16 @@ export default function BettingPage() {
 
                 {showNumberGrid && selectedDraw && (
                     <>
-                        <div className="bg-white/5 border border-white/10 rounded-2xl p-4 mb-6">
+                        <div className={`border rounded-2xl p-4 mb-6 ${selectedDraw.is_extraordinary ? 'bg-purple-500/10 border-purple-500/30' : 'bg-white/5 border-white/10'}`}>
                             <div className="flex justify-between items-center">
                                 <div>
-                                    <p className="text-gray-400 text-xs">Sorteo seleccionado</p>
-                                    <p className="text-white font-bold">
-                                        {lotteryLabel(selectedDraw.lottery_type)} - {formatDrawDate(selectedDraw.draw_date)} {selectedDraw.draw_time}
+                                    <p className="text-gray-400 text-xs">
+                                        {selectedDraw.is_extraordinary ? '🎁 Sorteo Extraordinario' : 'Sorteo seleccionado'}
+                                    </p>
+                                    <p className={`font-bold ${selectedDraw.is_extraordinary ? 'text-purple-400' : 'text-white'}`}>
+                                        {selectedDraw.is_extraordinary
+                                            ? `${selectedDraw.description || 'Extraordinario'} - ${formatDrawDate(selectedDraw.draw_date)} ${selectedDraw.draw_time}`
+                                            : `${lotteryLabel(selectedDraw.lottery_type)} - ${formatDrawDate(selectedDraw.draw_date)} ${selectedDraw.draw_time}`}
                                     </p>
                                 </div>
                                 <span className={`text-xs px-2 py-1 rounded-full font-black ${
@@ -429,21 +473,28 @@ export default function BettingPage() {
 
                         <div className="bg-white/5 border border-white/10 rounded-2xl p-4 mb-6">
                             <p className="text-gray-400 text-xs mb-3">Monto por número</p>
-                            <div className="flex gap-3">
-                                {BET_AMOUNTS.map(amount => (
-                                    <button
-                                        key={amount}
-                                        onClick={() => setSelectedAmount(amount)}
-                                        className={`flex-1 py-3 rounded-xl font-black transition-all ${
-                                            selectedAmount === amount
-                                                ? 'bg-emerald-600 text-white'
-                                                : 'bg-white/5 text-gray-400 border border-white/10'
-                                        }`}
-                                    >
-                                        ₡{amount.toLocaleString()}
-                                    </button>
-                                ))}
-                            </div>
+                            {selectedDraw.is_extraordinary && selectedDraw.price_per_number ? (
+                                <div className="bg-purple-500/10 border border-purple-500/30 rounded-xl p-4 text-center">
+                                    <p className="text-purple-400 font-black text-2xl">₡{Number(selectedDraw.price_per_number).toLocaleString()}</p>
+                                    <p className="text-gray-400 text-xs mt-1">Precio fijo para este sorteo extraordinario</p>
+                                </div>
+                            ) : (
+                                <div className="flex gap-3">
+                                    {BET_AMOUNTS.map(amount => (
+                                        <button
+                                            key={amount}
+                                            onClick={() => setSelectedAmount(amount)}
+                                            className={`flex-1 py-3 rounded-xl font-black transition-all ${
+                                                selectedAmount === amount
+                                                    ? 'bg-emerald-600 text-white'
+                                                    : 'bg-white/5 text-gray-400 border border-white/10'
+                                            }`}
+                                        >
+                                            ₡{amount.toLocaleString()}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
                         </div>
 
                         {selectedNumbers.size > 0 && (

@@ -17,7 +17,6 @@ const db_1 = require("./db");
 const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
     console.log('🔄 [Migration] Starting comprehensive system migration...');
     // 🔥 IMPORTANTE: ALTER TYPE ... ADD VALUE no puede ejecutarse dentro de una transacción.
-    // Lo ejecutamos ANTES de abrir el BEGIN, con try/catch para no romper si ya existe.
     try {
         yield db_1.pool.query(`ALTER TYPE lottery_type ADD VALUE IF NOT EXISTS 'PANAMA'`);
         yield db_1.pool.query(`ALTER TYPE lottery_type ADD VALUE IF NOT EXISTS 'DOMINICANA'`);
@@ -124,6 +123,9 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS winner_set_at TIMESTAMP`);
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS winner_modified_by UUID REFERENCES users(id)`);
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS winner_modified_at TIMESTAMP`);
+        yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS description TEXT`);
+        yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS is_extraordinary BOOLEAN DEFAULT FALSE`);
+        yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS price_per_number DECIMAL(12, 2) NULL`);
         console.log('✅ [Migration] Table draws ensured');
         // BETS
         yield client.query(`
@@ -434,7 +436,7 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
         // ============================================================
         // 🔥 MULTI-TENANT (Fase 1 + Fase 2 piloto + Fase 3.1)
         // ============================================================
-        // OWNERS — perfil comercial del dueño (se liga a un user con role='OWNER')
+        // OWNERS
         yield client.query(`
       CREATE TABLE IF NOT EXISTS owners (
         id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -450,7 +452,7 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
       )
     `);
         console.log('✅ [Migration] Table owners ensured');
-        // OWNER SETTINGS — configuración por dueño
+        // OWNER SETTINGS
         yield client.query(`
       CREATE TABLE IF NOT EXISTS owner_settings (
         owner_id UUID PRIMARY KEY REFERENCES owners(id) ON DELETE CASCADE,
@@ -466,7 +468,7 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
       )
     `);
         console.log('✅ [Migration] Table owner_settings ensured');
-        // DRAW NUMBER LIMITS — límite por número específico en un sorteo (por dueño)
+        // DRAW NUMBER LIMITS
         yield client.query(`
       CREATE TABLE IF NOT EXISTS draw_number_limits (
         id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -479,7 +481,7 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
       )
     `);
         console.log('✅ [Migration] Table draw_number_limits ensured');
-        // OWNER BILLING — estado de cuenta mensual para tu cobro
+        // OWNER BILLING
         yield client.query(`
       CREATE TABLE IF NOT EXISTS owner_billing (
         id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -505,7 +507,7 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
       )
     `);
         console.log('✅ [Migration] Table owner_billing ensured');
-        // SYSTEM LIMITS — márgenes que TÚ controlas (los dueños no pueden salirse de aquí)
+        // SYSTEM LIMITS
         yield client.query(`
       CREATE TABLE IF NOT EXISTS system_limits (
         key VARCHAR(100) PRIMARY KEY,
@@ -515,7 +517,6 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
       )
     `);
         console.log('✅ [Migration] Table system_limits ensured');
-        // Valores iniciales de system_limits (solo si no existen)
         yield client.query(`
       INSERT INTO system_limits (key, value, description) VALUES
       ('payout_percentage', '{"min":70,"max":95}'::jsonb, 'Porcentaje de pago permitido por dueño'),
@@ -528,10 +529,10 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
       ON CONFLICT (key) DO NOTHING
     `);
         console.log('✅ [Migration] system_limits initial values ensured');
-        // 🔥 PASO 2 (prueba piloto): owner_id en users
+        // users.owner_id
         yield client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS owner_id UUID NULL REFERENCES owners(id) ON DELETE SET NULL`);
         console.log('✅ [Migration] users.owner_id column ensured');
-        // 🔥 CREAR/ACTUALIZAR USUARIO ADMINISTRADOR CON PERMISOS (antes del owner default, para que exista)
+        // Admin user
         yield client.query(`
       INSERT INTO users (
         full_name, national_id, phone_number, email, date_of_birth,
@@ -554,12 +555,10 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
         permissions = EXCLUDED.permissions
     `);
         console.log('✅ [Migration] Admin user ensured (password + permissions updated)');
-        // 🔥 CREAR OWNER DEFAULT (tú) + owner_settings + backfill users
-        // 1. Buscar tu user_id
+        // Owner default + backfill
         const adminRes = yield client.query(`SELECT id FROM users WHERE email = 'laboatica@hotmail.com' LIMIT 1`);
         if (adminRes.rows.length > 0) {
             const adminUserId = adminRes.rows[0].id;
-            // 2. Crear (o actualizar) tu fila en owners
             yield client.query(`
         INSERT INTO owners (user_id, business_name, slug, is_active)
         VALUES ($1, 'Tiempos Pro (Principal)', 'principal', true)
@@ -568,44 +567,31 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
           is_active = true,
           updated_at = NOW()
       `, [adminUserId]);
-            // 3. Obtener tu owner_id
             const ownerRes = yield client.query(`SELECT id FROM owners WHERE user_id = $1 LIMIT 1`, [adminUserId]);
             if (ownerRes.rows.length > 0) {
                 const ownerId = ownerRes.rows[0].id;
-                // 4. Crear owner_settings si no existe (con defaults)
                 yield client.query(`
           INSERT INTO owner_settings (owner_id)
           VALUES ($1)
           ON CONFLICT (owner_id) DO NOTHING
         `, [ownerId]);
-                // 5. Backfill: todos los users con owner_id NULL pasan a tu owner default
                 yield client.query(`UPDATE users SET owner_id = $1 WHERE owner_id IS NULL`, [ownerId]);
-                // ============================================================
-                // 🔥 FASE 3.1: owner_id en las 8 tablas de datos restantes
-                // ============================================================
-                // 1) BETS
+                // FASE 3.1: owner_id en 8 tablas
                 yield client.query(`ALTER TABLE bets ADD COLUMN IF NOT EXISTS owner_id UUID NULL REFERENCES owners(id) ON DELETE SET NULL`);
                 yield client.query(`UPDATE bets SET owner_id = $1 WHERE owner_id IS NULL`, [ownerId]);
                 console.log('✅ [Migration] bets.owner_id ensured + backfill');
-                // 2) SINPE_DEPOSITS
                 yield client.query(`ALTER TABLE sinpe_deposits ADD COLUMN IF NOT EXISTS owner_id UUID NULL REFERENCES owners(id) ON DELETE SET NULL`);
                 yield client.query(`UPDATE sinpe_deposits SET owner_id = $1 WHERE owner_id IS NULL`, [ownerId]);
                 console.log('✅ [Migration] sinpe_deposits.owner_id ensured + backfill');
-                // 3) WITHDRAWAL_REQUESTS
                 yield client.query(`ALTER TABLE withdrawal_requests ADD COLUMN IF NOT EXISTS owner_id UUID NULL REFERENCES owners(id) ON DELETE SET NULL`);
                 yield client.query(`UPDATE withdrawal_requests SET owner_id = $1 WHERE owner_id IS NULL`, [ownerId]);
                 console.log('✅ [Migration] withdrawal_requests.owner_id ensured + backfill');
-                // 4) WINNINGS
                 yield client.query(`ALTER TABLE winnings ADD COLUMN IF NOT EXISTS owner_id UUID NULL REFERENCES owners(id) ON DELETE SET NULL`);
                 yield client.query(`UPDATE winnings SET owner_id = $1 WHERE owner_id IS NULL`, [ownerId]);
                 console.log('✅ [Migration] winnings.owner_id ensured + backfill');
-                // 5) WALLET_TRANSACTIONS
                 yield client.query(`ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS owner_id UUID NULL REFERENCES owners(id) ON DELETE SET NULL`);
                 yield client.query(`UPDATE wallet_transactions SET owner_id = $1 WHERE owner_id IS NULL`, [ownerId]);
                 console.log('✅ [Migration] wallet_transactions.owner_id ensured + backfill');
-                // 6) PAYMENT_METHODS
-                // Regla: las filas del admin/globales (user_id NULL o del admin) → owner default;
-                // las de jugadores → owner de su usuario (si existe); si no, owner default.
                 yield client.query(`ALTER TABLE payment_methods ADD COLUMN IF NOT EXISTS owner_id UUID NULL REFERENCES owners(id) ON DELETE SET NULL`);
                 yield client.query(`
           UPDATE payment_methods pm
@@ -616,11 +602,9 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
           WHERE pm.owner_id IS NULL
         `, [ownerId]);
                 console.log('✅ [Migration] payment_methods.owner_id ensured + backfill (según usuario)');
-                // 7) ANNOUNCEMENTS
                 yield client.query(`ALTER TABLE announcements ADD COLUMN IF NOT EXISTS owner_id UUID NULL REFERENCES owners(id) ON DELETE SET NULL`);
                 yield client.query(`UPDATE announcements SET owner_id = $1 WHERE owner_id IS NULL`, [ownerId]);
                 console.log('✅ [Migration] announcements.owner_id ensured + backfill');
-                // 8) PROMOTIONS
                 yield client.query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS owner_id UUID NULL REFERENCES owners(id) ON DELETE SET NULL`);
                 yield client.query(`UPDATE promotions SET owner_id = $1 WHERE owner_id IS NULL`, [ownerId]);
                 console.log('✅ [Migration] promotions.owner_id ensured + backfill');

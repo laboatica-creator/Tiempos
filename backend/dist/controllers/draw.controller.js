@@ -17,7 +17,6 @@ const db_1 = require("../database/db");
 const scraper_service_1 = require("../services/scraper.service");
 const bcrypt_1 = __importDefault(require("bcrypt"));
 const PAYOUT_MULTIPLIER = 90;
-// 🔥 Función para determinar si un sorteo está abierto para apuestas (20 minutos antes)
 const isDrawOpenForBets = (drawTime, drawDate) => {
     try {
         const [year, month, day] = drawDate.split('-');
@@ -33,10 +32,10 @@ const isDrawOpenForBets = (drawTime, drawDate) => {
     }
 };
 const createDraw = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
-    const { lottery_type, draw_date, draw_time, min_bet, max_bet, max_exposure_limit } = req.body;
+    const { lottery_type, draw_date, draw_time, min_bet, max_bet, max_exposure_limit, description, is_extraordinary, price_per_number } = req.body;
     try {
-        const result = yield db_1.pool.query(`INSERT INTO draws (lottery_type, draw_date, draw_time, min_bet, max_bet, max_exposure_limit) 
-             VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`, [lottery_type, draw_date, draw_time, min_bet || 100, max_bet || 20000, max_exposure_limit || 50000]);
+        const result = yield db_1.pool.query(`INSERT INTO draws (lottery_type, draw_date, draw_time, min_bet, max_bet, max_exposure_limit, description, is_extraordinary, price_per_number) 
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`, [lottery_type, draw_date, draw_time, min_bet || 100, max_bet || 20000, max_exposure_limit || 50000, description || null, is_extraordinary || false, price_per_number || null]);
         res.status(201).json(result.rows[0]);
     }
     catch (error) {
@@ -67,6 +66,9 @@ const getDraws = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
                 d.min_bet,
                 d.max_bet,
                 d.is_settled,
+                d.description,
+                d.is_extraordinary,
+                d.price_per_number,
                 (SELECT COALESCE(SUM(total_amount), 0) FROM bets WHERE draw_id = d.id AND status != 'CANCELLED' AND status != 'refunded') as total_sold
             FROM draws d 
             WHERE 1=1
@@ -216,7 +218,6 @@ const cancelDraw = (req, res) => __awaiter(void 0, void 0, void 0, function* () 
         if (!admin_password || typeof admin_password !== 'string') {
             return res.status(400).json({ error: 'Se requiere la contraseña del administrador.' });
         }
-        // Validar contraseña del admin autenticado
         const adminCheck = yield client.query(`SELECT password_hash FROM users WHERE id = $1 AND role = 'ADMIN'`, [userId]);
         if (adminCheck.rows.length === 0) {
             return res.status(403).json({ error: 'No autorizado. Solo administradores.' });

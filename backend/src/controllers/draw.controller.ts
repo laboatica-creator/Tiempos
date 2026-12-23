@@ -6,7 +6,6 @@ import bcrypt from 'bcrypt';
 
 const PAYOUT_MULTIPLIER = 90;
 
-// 🔥 Función para determinar si un sorteo está abierto para apuestas (20 minutos antes)
 const isDrawOpenForBets = (drawTime: string, drawDate: string): boolean => {
     try {
         const [year, month, day] = drawDate.split('-');
@@ -24,12 +23,12 @@ const isDrawOpenForBets = (drawTime: string, drawDate: string): boolean => {
 };
 
 export const createDraw = async (req: AuthRequest, res: Response) => {
-    const { lottery_type, draw_date, draw_time, min_bet, max_bet, max_exposure_limit } = req.body;
+    const { lottery_type, draw_date, draw_time, min_bet, max_bet, max_exposure_limit, description, is_extraordinary, price_per_number } = req.body;
     try {
         const result = await pool.query(
-            `INSERT INTO draws (lottery_type, draw_date, draw_time, min_bet, max_bet, max_exposure_limit) 
-             VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-            [lottery_type, draw_date, draw_time, min_bet || 100, max_bet || 20000, max_exposure_limit || 50000]
+            `INSERT INTO draws (lottery_type, draw_date, draw_time, min_bet, max_bet, max_exposure_limit, description, is_extraordinary, price_per_number) 
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+            [lottery_type, draw_date, draw_time, min_bet || 100, max_bet || 20000, max_exposure_limit || 50000, description || null, is_extraordinary || false, price_per_number || null]
         );
         res.status(201).json(result.rows[0]);
     } catch (error) {
@@ -63,6 +62,9 @@ export const getDraws = async (req: Request, res: Response) => {
                 d.min_bet,
                 d.max_bet,
                 d.is_settled,
+                d.description,
+                d.is_extraordinary,
+                d.price_per_number,
                 (SELECT COALESCE(SUM(total_amount), 0) FROM bets WHERE draw_id = d.id AND status != 'CANCELLED' AND status != 'refunded') as total_sold
             FROM draws d 
             WHERE 1=1
@@ -280,7 +282,6 @@ export const cancelDraw = async (req: AuthRequest, res: Response) => {
             return res.status(400).json({ error: 'Se requiere la contraseña del administrador.' });
         }
 
-        // Validar contraseña del admin autenticado
         const adminCheck = await client.query(
             `SELECT password_hash FROM users WHERE id = $1 AND role = 'ADMIN'`,
             [userId]
