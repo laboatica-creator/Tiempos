@@ -1,8 +1,8 @@
 import cron from 'node-cron';
 import { pool } from '../database/db';
 
-const TICA_TIMES = ['13:00:00', '16:00:00', '19:30:00'];
-const NICA_TIMES = ['12:00:00', '15:00:00', '18:00:00', '21:00:00'];
+const TICA_TIMES = ['13:00:00', '16:30:00', '19:30:00'];
+const NICA_TIMES = ['11:00:00', '15:00:00', '18:00:00', '21:00:00'];
 // 🔥 PANAMEÑA: solo miércoles (3) y domingo (0) a las 13:00
 const PANAMA_TIMES = ['13:00:00'];
 // 🔥 DOMINICANA:
