@@ -75,7 +75,6 @@ export default function OwnerPanelPage() {
   const [billing, setBilling] = useState<Billing[]>([]);
   const [limits, setLimits] = useState<NumberLimit[]>([]);
 
-  // Form state (settings)
   const [form, setForm] = useState({
     payout_percentage: 90,
     min_bet: 100,
@@ -218,13 +217,21 @@ export default function OwnerPanelPage() {
             </p>
           </div>
         </div>
-        <button
-          onClick={() => fetchAll()}
-          className="p-3 bg-white/5 border border-white/10 rounded-2xl hover:bg-emerald-500/20 transition-all active:scale-95"
-          title="Refrescar datos"
-        >
-          🔄
-        </button>
+        <div className="flex gap-2">
+          <Link
+            href="/admin"
+            className="px-5 py-3 bg-gradient-to-r from-emerald-600 to-emerald-500 rounded-2xl text-white font-black text-xs uppercase tracking-wider hover:brightness-110 transition-all active:scale-95 flex items-center gap-2"
+          >
+            🎛️ Ir al Panel de Administración
+          </Link>
+          <button
+            onClick={() => fetchAll()}
+            className="p-3 bg-white/5 border border-white/10 rounded-2xl hover:bg-emerald-500/20 transition-all active:scale-95"
+            title="Refrescar datos"
+          >
+            🔄
+          </button>
+        </div>
       </header>
 
       {/* Banner de bloqueo */}
