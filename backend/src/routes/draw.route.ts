@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { createDraw, setWinningNumber, getDraws, cancelDraw, getSuggestedResults } from '../controllers/draw.controller';
+import { createDraw, setWinningNumber, getDraws, cancelDraw, getSuggestedResults, deleteDraw } from '../controllers/draw.controller';
 import { authenticateJWT, requirePermission } from '../middlewares/auth.middleware';
 
 const router = Router();
@@ -12,5 +12,6 @@ router.get('/suggestions', authenticateJWT, requirePermission('draws'), getSugge
 router.post('/create', authenticateJWT, requirePermission('draws'), createDraw);
 router.post('/:drawId/win', authenticateJWT, requirePermission('draws'), setWinningNumber);
 router.post('/:drawId/cancel', authenticateJWT, requirePermission('draws'), cancelDraw);
+router.post('/:drawId/delete', authenticateJWT, requirePermission('draws'), deleteDraw);
 
 export default router;

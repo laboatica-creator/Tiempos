@@ -58,6 +58,10 @@ export default function AdminResultsPage() {
     const [cancelPassword, setCancelPassword] = useState('');
     const [cancelDrawTarget, setCancelDrawTarget] = useState<Draw | null>(null);
 
+    const [showDeleteModal, setShowDeleteModal] = useState(false);
+    const [deletePassword, setDeletePassword] = useState('');
+    const [deleteDrawTarget, setDeleteDrawTarget] = useState<Draw | null>(null);
+
     const [showExtraModal, setShowExtraModal] = useState(false);
     const [extraDescription, setExtraDescription] = useState('');
     const [extraDate, setExtraDate] = useState('');
@@ -268,6 +272,45 @@ export default function AdminResultsPage() {
         }
     };
 
+    const openDeleteModal = (draw: Draw) => {
+        setDeleteDrawTarget(draw);
+        setDeletePassword('');
+        setShowDeleteModal(true);
+    };
+
+    // 🆕 CORREGIDO: api.post en vez de api.delete (api.delete no acepta body)
+    const handleDeleteDraw = async () => {
+        if (!deleteDrawTarget) return;
+        if (!deletePassword) {
+            setMessage({ type: 'error', text: 'Debe ingresar la contraseña del administrador' });
+            return;
+        }
+
+        setSubmitting(true);
+        setMessage(null);
+
+        try {
+            const token = sessionStorage.getItem('token');
+            const response = await api.post(`/draws/${deleteDrawTarget.id}/delete`, {
+                admin_password: deletePassword
+            }, token);
+
+            if (response.error) {
+                setMessage({ type: 'error', text: response.error });
+            } else {
+                setMessage({ type: 'success', text: response.message || '🗑️ Rifa borrada definitivamente' });
+                setShowDeleteModal(false);
+                setDeleteDrawTarget(null);
+                setDeletePassword('');
+                fetchDraws();
+            }
+        } catch (err) {
+            setMessage({ type: 'error', text: 'Error al borrar la rifa' });
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
     const openExtraModal = () => {
         setExtraDescription('');
         setExtraDate('');
@@ -353,6 +396,7 @@ export default function AdminResultsPage() {
         const canCancel = !isCancelled && draw.status !== 'FINISHED' && !isSettled;
         const isExtra = draw.is_extraordinary === true;
         const prizeCount = draw.prize_count || 1;
+        const canDelete = isCancelled && isExtra;
 
         return (
             <div 
@@ -538,6 +582,16 @@ export default function AdminResultsPage() {
                             className="w-full mt-3 py-2 bg-red-600/20 border border-red-500/50 text-red-400 rounded-xl font-bold text-sm"
                         >
                             🚫 Cancelar
+                        </button>
+                    )}
+
+                    {canDelete && (
+                        <button
+                            onClick={() => openDeleteModal(draw)}
+                            disabled={submitting}
+                            className="w-full mt-2 py-2 bg-red-600 border border-red-400 text-white rounded-xl font-black text-sm"
+                        >
+                            🗑️ Borrar rifa definitivamente
                         </button>
                     )}
                 </div>
@@ -820,6 +874,48 @@ export default function AdminResultsPage() {
                                 className="flex-1 py-2 bg-red-600 rounded-xl text-white font-bold disabled:opacity-50"
                             >
                                 {submitting ? 'Cancelando...' : 'Sí, cancelar'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {showDeleteModal && deleteDrawTarget && (
+                <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
+                    <div className="bg-[#1e293b] rounded-2xl p-6 max-w-md w-full">
+                        <h3 className="text-red-400 font-black text-lg mb-4">
+                            🗑️ Borrar Rifa Definitivamente
+                        </h3>
+                        <p className="text-gray-300 text-sm mb-4">
+                            <span className="font-bold text-white">🎁 {deleteDrawTarget.description}</span><br />
+                            Fecha: {formatDrawDate(deleteDrawTarget.draw_date)}<br /><br />
+                            <span className="text-red-400 font-bold">⚠️ Esta acción BORRARÁ la rifa y todas sus apuestas canceladas de la base de datos. Desaparecerá del panel admin y del panel del jugador. NO se puede deshacer.</span>
+                        </p>
+                        <input
+                            type="password"
+                            placeholder="Contraseña del administrador"
+                            value={deletePassword}
+                            onChange={(e) => setDeletePassword(e.target.value)}
+                            className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white mb-4"
+                            autoFocus
+                        />
+                        <div className="flex gap-3">
+                            <button
+                                onClick={() => {
+                                    setShowDeleteModal(false);
+                                    setDeleteDrawTarget(null);
+                                    setDeletePassword('');
+                                }}
+                                className="flex-1 py-2 bg-white/10 rounded-xl text-gray-400"
+                            >
+                                No borrar
+                            </button>
+                            <button
+                                onClick={handleDeleteDraw}
+                                disabled={submitting || !deletePassword}
+                                className="flex-1 py-2 bg-red-600 rounded-xl text-white font-bold disabled:opacity-50"
+                            >
+                                {submitting ? 'Borrando...' : 'Sí, borrar'}
                             </button>
                         </div>
                     </div>

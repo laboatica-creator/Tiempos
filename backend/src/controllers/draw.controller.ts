@@ -23,12 +23,12 @@ const isDrawOpenForBets = (drawTime: string, drawDate: string): boolean => {
 };
 
 export const createDraw = async (req: AuthRequest, res: Response) => {
-    const { lottery_type, draw_date, draw_time, min_bet, max_bet, max_exposure_limit, description, is_extraordinary, price_per_number } = req.body;
+    const { lottery_type, draw_date, draw_time, min_bet, max_bet, max_exposure_limit, description, is_extraordinary, price_per_number, prize_count, prize_description_1, prize_description_2, prize_description_3 } = req.body;
     try {
         const result = await pool.query(
-            `INSERT INTO draws (lottery_type, draw_date, draw_time, min_bet, max_bet, max_exposure_limit, description, is_extraordinary, price_per_number) 
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
-            [lottery_type, draw_date, draw_time, min_bet || 100, max_bet || 20000, max_exposure_limit || 50000, description || null, is_extraordinary || false, price_per_number || null]
+            `INSERT INTO draws (lottery_type, draw_date, draw_time, min_bet, max_bet, max_exposure_limit, description, is_extraordinary, price_per_number, prize_count, prize_description_1, prize_description_2, prize_description_3) 
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
+            [lottery_type, draw_date, draw_time, min_bet || 100, max_bet || 20000, max_exposure_limit || 50000, description || null, is_extraordinary || false, price_per_number || null, prize_count || 1, prize_description_1 || null, prize_description_2 || null, prize_description_3 || null]
         );
         res.status(201).json(result.rows[0]);
     } catch (error) {
@@ -58,6 +58,8 @@ export const getDraws = async (req: Request, res: Response) => {
                 d.draw_time,
                 d.status,
                 d.winning_number,
+                d.winning_number_2,
+                d.winning_number_3,
                 d.max_exposure_limit,
                 d.min_bet,
                 d.max_bet,
@@ -65,6 +67,10 @@ export const getDraws = async (req: Request, res: Response) => {
                 d.description,
                 d.is_extraordinary,
                 d.price_per_number,
+                d.prize_count,
+                d.prize_description_1,
+                d.prize_description_2,
+                d.prize_description_3,
                 (SELECT COALESCE(SUM(total_amount), 0) FROM bets WHERE draw_id = d.id AND status != 'CANCELLED' AND status != 'refunded') as total_sold
             FROM draws d 
             WHERE 1=1
@@ -101,7 +107,7 @@ export const getDraws = async (req: Request, res: Response) => {
 
 export const setWinningNumber = async (req: AuthRequest, res: Response) => {
     const { drawId } = req.params;
-    const { winning_number, admin_password, is_correction, reason } = req.body;
+    const { winning_number, winning_number_2, winning_number_3, admin_password, is_correction, reason } = req.body;
     const userId = req.user?.id;
     const client = await pool.connect();
 
@@ -118,6 +124,13 @@ export const setWinningNumber = async (req: AuthRequest, res: Response) => {
         }
         
         const draw = drawRes.rows[0];
+        const isExtra = draw.is_extraordinary === true;
+        
+        if (isExtra && draw.prize_count && draw.prize_count > 1) {
+            if (!winning_number || (draw.prize_count >= 2 && !winning_number_2) || (draw.prize_count >= 3 && !winning_number_3)) {
+                return res.status(400).json({ error: `Esta rifa tiene ${draw.prize_count} premios. Debe ingresar todos los números ganadores.` });
+            }
+        }
         
         const drawDateTime = new Date(`${draw.draw_date}T${draw.draw_time}:00`);
         const horaGracia = new Date(drawDateTime.getTime() + 60 * 60 * 1000);
@@ -143,6 +156,104 @@ export const setWinningNumber = async (req: AuthRequest, res: Response) => {
         }
         
         const isCorrection = draw.winning_number !== null && is_correction === true;
+        
+        if (isExtra) {
+            const prizeCount = draw.prize_count || 1;
+            const winningNumbers: string[] = [winning_number];
+            if (prizeCount >= 2 && winning_number_2) winningNumbers.push(winning_number_2);
+            if (prizeCount >= 3 && winning_number_3) winningNumbers.push(winning_number_3);
+            
+            if (isCorrection) {
+                await client.query(
+                    `UPDATE bet_items SET status = 'PENDING', prize = 0 
+                     WHERE bet_id IN (SELECT id FROM bets WHERE draw_id = $1) 
+                     AND status = 'WON'`,
+                    [drawId]
+                );
+                await client.query(
+                    `UPDATE bets SET status = 'ACTIVE', prize_amount = 0 
+                     WHERE draw_id = $1 AND status != 'CANCELLED'`,
+                    [drawId]
+                );
+                await client.query(
+                    `DELETE FROM notifications WHERE user_id IN (
+                        SELECT b.user_id FROM bets b 
+                        JOIN bet_items bi ON bi.bet_id = b.id 
+                        WHERE b.draw_id = $1 AND bi.status = 'WON'
+                    ) AND type = 'RIFA_WIN' AND message LIKE $2`,
+                    [drawId, `%${draw.description || 'Rifa'}%`]
+                );
+            }
+            
+            for (let i = 0; i < winningNumbers.length; i++) {
+                const num = winningNumbers[i];
+                const prizeDesc = i === 0 ? draw.prize_description_1 : i === 1 ? draw.prize_description_2 : draw.prize_description_3;
+                const placeLabel = i === 0 ? '🥇 Primer lugar' : i === 1 ? '🥈 Segundo lugar' : '🥉 Tercer lugar';
+                
+                const winners = await client.query(
+                    `SELECT bi.*, b.user_id, b.id as bet_id
+                     FROM bet_items bi
+                     JOIN bets b ON bi.bet_id = b.id
+                     WHERE b.draw_id = $1 AND bi.number = $2 AND b.status = 'ACTIVE'`,
+                    [drawId, num]
+                );
+                
+                for (const item of winners.rows) {
+                    await client.query(
+                        `UPDATE bet_items SET status = 'WON', prize = 0 WHERE id = $1`,
+                        [item.id]
+                    );
+                    await client.query(
+                        `UPDATE bets SET status = 'WON' WHERE id = $1`,
+                        [item.bet_id]
+                    );
+                    
+                    const prizeText = prizeDesc || 'Premio de rifa';
+                    const message = `🎉 ¡Felicidades! Ganaste en la rifa "${draw.description || 'Rifa'}" — ${placeLabel}: ${prizeText}`;
+                    
+                    await client.query(
+                        `INSERT INTO notifications (user_id, title, message, type) 
+                         VALUES ($1, $2, $3, 'RIFA_WIN')`,
+                        [item.user_id, `🎁 Ganaste en ${draw.description || 'Rifa'}`, message]
+                    );
+                }
+            }
+            
+            await client.query(
+                `UPDATE bet_items SET status = 'LOST' 
+                 WHERE bet_id IN (SELECT id FROM bets WHERE draw_id = $1) 
+                 AND number NOT IN (${winningNumbers.map((_, i) => `$${i + 2}`).join(',')})
+                 AND status != 'WON'`,
+                [drawId, ...winningNumbers]
+            );
+            
+            await client.query(
+                `UPDATE draws 
+                 SET winning_number = $1, 
+                     winning_number_2 = $2,
+                     winning_number_3 = $3,
+                     status = 'FINISHED',
+                     is_settled = true,
+                     settled_at = NOW(),
+                     winner_set_by = $4,
+                     winner_set_at = NOW(),
+                     winner_modified_by = $5,
+                     winner_modified_at = NOW(),
+                     updated_at = NOW()
+                 WHERE id = $6`,
+                [winning_number, winning_number_2 || null, winning_number_3 || null, userId, isCorrection ? userId : null, drawId]
+            );
+            
+            await client.query('COMMIT');
+            
+            res.json({ 
+                message: `🎁 Rifa finalizada. Ganadores notificados.`,
+                is_correction: isCorrection,
+                is_rifa: true,
+                prize_count: prizeCount
+            });
+            return;
+        }
         
         if (isCorrection) {
             console.log(`🔄 Revirtiendo premios del número anterior: ${draw.winning_number}`);
@@ -331,6 +442,70 @@ export const cancelDraw = async (req: AuthRequest, res: Response) => {
     } catch (error: any) {
         await client.query('ROLLBACK');
         console.error('Error cancelling draw:', error);
+        res.status(500).json({ error: error.message });
+    } finally {
+        client.release();
+    }
+};
+
+// 🆕 Borrar rifa cancelada definitivamente (solo rifas extraordinarias canceladas)
+export const deleteDraw = async (req: AuthRequest, res: Response) => {
+    const { drawId } = req.params;
+    const { admin_password } = req.body;
+    const userId = req.user?.id;
+    const client = await pool.connect();
+    try {
+        if (!admin_password || typeof admin_password !== 'string') {
+            return res.status(400).json({ error: 'Se requiere la contraseña del administrador.' });
+        }
+
+        const adminCheck = await client.query(
+            `SELECT password_hash FROM users WHERE id = $1 AND role = 'ADMIN'`,
+            [userId]
+        );
+        if (adminCheck.rows.length === 0) {
+            return res.status(403).json({ error: 'No autorizado. Solo administradores.' });
+        }
+        const isValidPassword = await bcrypt.compare(admin_password, adminCheck.rows[0].password_hash);
+        if (!isValidPassword) {
+            return res.status(403).json({ error: 'Contraseña de administrador incorrecta.' });
+        }
+
+        await client.query('BEGIN');
+
+        const drawRes = await client.query(
+            `SELECT id, status, is_extraordinary, description FROM draws WHERE id = $1 FOR UPDATE`,
+            [drawId]
+        );
+        if (drawRes.rows.length === 0) throw new Error('Rifa no encontrada');
+        
+        const draw = drawRes.rows[0];
+        if (!draw.is_extraordinary) throw new Error('Solo se pueden borrar rifas extraordinarias');
+        if (draw.status !== 'CANCELLED') throw new Error('Solo se pueden borrar rifas CANCELADAS');
+
+        // Borrar bet_items de las apuestas de esta rifa
+        await client.query(
+            `DELETE FROM bet_items WHERE bet_id IN (SELECT id FROM bets WHERE draw_id = $1)`,
+            [drawId]
+        );
+
+        // Borrar bets
+        await client.query(`DELETE FROM bets WHERE draw_id = $1`, [drawId]);
+
+        // Borrar notificaciones de rifa (si las hubiera)
+        await client.query(
+            `DELETE FROM notifications WHERE type = 'RIFA_WIN' AND message LIKE $1`,
+            [`%${draw.description || 'Rifa'}%`]
+        );
+
+        // Borrar la rifa
+        await client.query(`DELETE FROM draws WHERE id = $1`, [drawId]);
+
+        await client.query('COMMIT');
+        res.json({ message: 'Rifa borrada definitivamente.' });
+    } catch (error: any) {
+        await client.query('ROLLBACK');
+        console.error('Error deleting draw:', error);
         res.status(500).json({ error: error.message });
     } finally {
         client.release();

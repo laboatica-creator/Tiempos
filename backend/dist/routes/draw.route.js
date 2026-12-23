@@ -11,4 +11,5 @@ router.get('/suggestions', auth_middleware_1.authenticateJWT, (0, auth_middlewar
 router.post('/create', auth_middleware_1.authenticateJWT, (0, auth_middleware_1.requirePermission)('draws'), draw_controller_1.createDraw);
 router.post('/:drawId/win', auth_middleware_1.authenticateJWT, (0, auth_middleware_1.requirePermission)('draws'), draw_controller_1.setWinningNumber);
 router.post('/:drawId/cancel', auth_middleware_1.authenticateJWT, (0, auth_middleware_1.requirePermission)('draws'), draw_controller_1.cancelDraw);
+router.delete('/:drawId', auth_middleware_1.authenticateJWT, (0, auth_middleware_1.requirePermission)('draws'), draw_controller_1.deleteDraw);
 exports.default = router;
