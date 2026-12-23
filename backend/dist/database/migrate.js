@@ -134,6 +134,23 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS winning_number_2 VARCHAR(2) NULL`);
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS winning_number_3 VARCHAR(2) NULL`);
         console.log('✅ [Migration] Table draws ensured');
+        // 🧹 Limpieza: borrar sorteos viejos con horarios anteriores (NICA 12:00 y TICA 16:00)
+        // Solo borra los que NO tienen apuestas y son de hoy en adelante
+        const cleanupNica = yield client.query(`
+      DELETE FROM draws
+      WHERE lottery_type = 'NICA' AND draw_time = '12:00:00'
+        AND draw_date >= CURRENT_DATE
+        AND status IN ('OPEN', 'CLOSED')
+        AND NOT EXISTS (SELECT 1 FROM bets WHERE bets.draw_id = draws.id)
+    `);
+        const cleanupTica = yield client.query(`
+      DELETE FROM draws
+      WHERE lottery_type = 'TICA' AND draw_time = '16:00:00'
+        AND draw_date >= CURRENT_DATE
+        AND status IN ('OPEN', 'CLOSED')
+        AND NOT EXISTS (SELECT 1 FROM bets WHERE bets.draw_id = draws.id)
+    `);
+        console.log(`🧹 [Migration] Sorteos viejos eliminados: NICA 12:00 (${cleanupNica.rowCount}), TICA 16:00 (${cleanupTica.rowCount})`);
         // BETS
         yield client.query(`
       CREATE TABLE IF NOT EXISTS bets (
