@@ -11,10 +11,16 @@ interface Draw {
     draw_time: string;
     status: string;
     winning_number: string | null;
+    winning_number_2?: string | null;
+    winning_number_3?: string | null;
     is_settled: boolean;
     description?: string | null;
     is_extraordinary?: boolean;
     price_per_number?: number | null;
+    prize_count?: number | null;
+    prize_description_1?: string | null;
+    prize_description_2?: string | null;
+    prize_description_3?: string | null;
 }
 
 const LOTTERY_ORDER = ['TICA', 'NICA', 'PANAMA', 'DOMINICANA'] as const;
@@ -35,6 +41,8 @@ export default function AdminResultsPage() {
     const [loading, setLoading] = useState(true);
     const [selectedDrawId, setSelectedDrawId] = useState<string | null>(null);
     const [winningNumber, setWinningNumber] = useState('');
+    const [winningNumber2, setWinningNumber2] = useState('');
+    const [winningNumber3, setWinningNumber3] = useState('');
     const [submitting, setSubmitting] = useState(false);
     const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
     const [currentTime, setCurrentTime] = useState('');
@@ -56,8 +64,11 @@ export default function AdminResultsPage() {
     const [extraTime, setExtraTime] = useState('');
     const [extraPrice, setExtraPrice] = useState('');
     const [extraMaxExposure, setExtraMaxExposure] = useState('50000');
+    const [extraPrizeCount, setExtraPrizeCount] = useState<1 | 2 | 3>(1);
+    const [extraPrize1, setExtraPrize1] = useState('');
+    const [extraPrize2, setExtraPrize2] = useState('');
+    const [extraPrize3, setExtraPrize3] = useState('');
 
-    // 🆕 Sección RIFAS desplegable
     const [showRifas, setShowRifas] = useState(false);
 
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Costa_Rica' });
@@ -106,10 +117,15 @@ export default function AdminResultsPage() {
         setIsCorrection(esCorreccion);
         setCurrentDrawForAction(draw);
         setWinningNumber('');
+        setWinningNumber2('');
+        setWinningNumber3('');
         setAdminPassword('');
         setCorrectionReason('');
         
         if (esCorreccion) {
+            setWinningNumber(draw.winning_number || '');
+            setWinningNumber2(draw.winning_number_2 || '');
+            setWinningNumber3(draw.winning_number_3 || '');
             setShowPasswordModal(true);
         } else {
             const ahora = new Date();
@@ -129,8 +145,21 @@ export default function AdminResultsPage() {
     const handleSetWinner = async () => {
         if (!currentDrawForAction) return;
         
+        const isRifa = currentDrawForAction.is_extraordinary === true;
+        const prizeCount = currentDrawForAction.prize_count || 1;
+        
         if (!winningNumber || winningNumber.length !== 2) {
-            setMessage({ type: 'error', text: 'Ingrese un número de 2 dígitos (00-99)' });
+            setMessage({ type: 'error', text: 'Ingrese un número de 2 dígitos (00-99) para el 1er lugar' });
+            return;
+        }
+        
+        if (isRifa && prizeCount >= 2 && (!winningNumber2 || winningNumber2.length !== 2)) {
+            setMessage({ type: 'error', text: 'Ingrese el número ganador del 2do lugar (00-99)' });
+            return;
+        }
+        
+        if (isRifa && prizeCount >= 3 && (!winningNumber3 || winningNumber3.length !== 2)) {
+            setMessage({ type: 'error', text: 'Ingrese el número ganador del 3er lugar (00-99)' });
             return;
         }
 
@@ -141,6 +170,8 @@ export default function AdminResultsPage() {
             const token = sessionStorage.getItem('token');
             const response = await api.post(`/admin/draws/set-winner/${currentDrawForAction.id}`, {
                 winning_number: winningNumber,
+                winning_number_2: winningNumber2 || null,
+                winning_number_3: winningNumber3 || null,
                 admin_password: adminPassword,
                 is_correction: isCorrection,
                 reason: correctionReason
@@ -149,8 +180,10 @@ export default function AdminResultsPage() {
             if (response.error) {
                 setMessage({ type: 'error', text: response.error });
             } else {
-                setMessage({ type: 'success', text: response.message || `✅ Número ganador ${winningNumber} registrado` });
+                setMessage({ type: 'success', text: response.message || `✅ Ganador registrado` });
                 setWinningNumber('');
+                setWinningNumber2('');
+                setWinningNumber3('');
                 setSelectedDrawId(null);
                 setShowPasswordModal(false);
                 setCurrentDrawForAction(null);
@@ -170,7 +203,6 @@ export default function AdminResultsPage() {
             setMessage({ type: 'error', text: 'Este sorteo no tiene número ganador aún' });
             return;
         }
-
         if (draw.is_settled) {
             setMessage({ type: 'error', text: 'Este sorteo ya fue liquidado' });
             return;
@@ -188,7 +220,7 @@ export default function AdminResultsPage() {
             if (response.error) {
                 setMessage({ type: 'error', text: response.error });
             } else {
-                setMessage({ type: 'success', text: `🎉 Sorteo liquidado correctamente. Premios distribuidos.` });
+                setMessage({ type: 'success', text: `🎉 Sorteo liquidado correctamente.` });
                 fetchDraws();
             }
         } catch (err) {
@@ -242,12 +274,28 @@ export default function AdminResultsPage() {
         setExtraTime('');
         setExtraPrice('');
         setExtraMaxExposure('50000');
+        setExtraPrizeCount(1);
+        setExtraPrize1('');
+        setExtraPrize2('');
+        setExtraPrize3('');
         setShowExtraModal(true);
     };
 
     const handleCreateExtra = async () => {
         if (!extraDescription || !extraDate || !extraTime || !extraPrice) {
-            setMessage({ type: 'error', text: 'Complete todos los campos de la rifa' });
+            setMessage({ type: 'error', text: 'Complete todos los campos obligatorios de la rifa' });
+            return;
+        }
+        if (!extraPrize1) {
+            setMessage({ type: 'error', text: 'Ingrese la descripción del primer premio' });
+            return;
+        }
+        if (extraPrizeCount >= 2 && !extraPrize2) {
+            setMessage({ type: 'error', text: 'Ingrese la descripción del segundo premio' });
+            return;
+        }
+        if (extraPrizeCount >= 3 && !extraPrize3) {
+            setMessage({ type: 'error', text: 'Ingrese la descripción del tercer premio' });
             return;
         }
 
@@ -265,7 +313,11 @@ export default function AdminResultsPage() {
                 price_per_number: Number(extraPrice),
                 min_bet: Number(extraPrice),
                 max_bet: Number(extraPrice),
-                max_exposure_limit: Number(extraMaxExposure)
+                max_exposure_limit: Number(extraMaxExposure),
+                prize_count: extraPrizeCount,
+                prize_description_1: extraPrize1,
+                prize_description_2: extraPrizeCount >= 2 ? extraPrize2 : null,
+                prize_description_3: extraPrizeCount >= 3 ? extraPrize3 : null
             }, token);
 
             if (response.error) {
@@ -278,6 +330,10 @@ export default function AdminResultsPage() {
                 setExtraTime('');
                 setExtraPrice('');
                 setExtraMaxExposure('50000');
+                setExtraPrizeCount(1);
+                setExtraPrize1('');
+                setExtraPrize2('');
+                setExtraPrize3('');
                 setShowRifas(true);
                 fetchDraws();
             }
@@ -296,6 +352,7 @@ export default function AdminResultsPage() {
         const meta = lotteryMeta(draw.lottery_type);
         const canCancel = !isCancelled && draw.status !== 'FINISHED' && !isSettled;
         const isExtra = draw.is_extraordinary === true;
+        const prizeCount = draw.prize_count || 1;
 
         return (
             <div 
@@ -330,13 +387,18 @@ export default function AdminResultsPage() {
                                 CANCELADO
                             </span>
                         )}
-                        {!isCancelled && hasWinner && (
+                        {!isCancelled && hasWinner && !isExtra && (
                             <div className="text-right">
                                 <p className="text-emerald-400 text-2xl font-black">{draw.winning_number}</p>
                                 <p className={`text-xs ${isSettled ? 'text-green-400' : 'text-yellow-400'}`}>
                                     {isSettled ? 'Liquidado' : 'Por liquidar'}
                                 </p>
                             </div>
+                        )}
+                        {!isCancelled && hasWinner && isExtra && (
+                            <span className="text-xs bg-purple-500/20 text-purple-400 px-3 py-1 rounded-full font-black">
+                                FINALIZADA
+                            </span>
                         )}
                         {!isCancelled && !hasWinner && (
                             <span className="text-xs bg-yellow-500/20 text-yellow-400 px-3 py-1 rounded-full">
@@ -345,26 +407,69 @@ export default function AdminResultsPage() {
                         )}
                     </div>
 
+                    {isExtra && (
+                        <div className="mb-3 text-xs space-y-1">
+                            {draw.prize_description_1 && (
+                                <p className="text-gray-300">🥇 <span className="font-bold">{draw.prize_description_1}</span></p>
+                            )}
+                            {prizeCount >= 2 && draw.prize_description_2 && (
+                                <p className="text-gray-300">🥈 <span className="font-bold">{draw.prize_description_2}</span></p>
+                            )}
+                            {prizeCount >= 3 && draw.prize_description_3 && (
+                                <p className="text-gray-300">🥉 <span className="font-bold">{draw.prize_description_3}</span></p>
+                            )}
+                        </div>
+                    )}
+
                     {!isCancelled && !hasWinner && !isExpanded && (
                         <button
                             onClick={() => openWinnerModal(draw)}
                             className="w-full py-3 bg-gradient-to-r from-emerald-600 to-emerald-500 rounded-xl text-white font-bold text-sm"
                         >
-                            Ingresar Número Ganador
+                            {isExtra ? 'Ingresar Números Ganadores' : 'Ingresar Número Ganador'}
                         </button>
                     )}
 
                     {!isCancelled && !hasWinner && isExpanded && (
                         <div className="space-y-3 mt-2">
-                            <input
-                                type="text"
-                                maxLength={2}
-                                value={winningNumber}
-                                onChange={(e) => setWinningNumber(e.target.value.replace(/[^0-9]/g, ''))}
-                                placeholder="N° (00-99)"
-                                className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white text-center text-2xl font-black"
-                                autoFocus
-                            />
+                            <div>
+                                <label className="text-gray-400 text-xs block mb-1">🥇 1er lugar</label>
+                                <input
+                                    type="text"
+                                    maxLength={2}
+                                    value={winningNumber}
+                                    onChange={(e) => setWinningNumber(e.target.value.replace(/[^0-9]/g, ''))}
+                                    placeholder="N° (00-99)"
+                                    className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white text-center text-2xl font-black"
+                                    autoFocus
+                                />
+                            </div>
+                            {isExtra && prizeCount >= 2 && (
+                                <div>
+                                    <label className="text-gray-400 text-xs block mb-1">🥈 2do lugar</label>
+                                    <input
+                                        type="text"
+                                        maxLength={2}
+                                        value={winningNumber2}
+                                        onChange={(e) => setWinningNumber2(e.target.value.replace(/[^0-9]/g, ''))}
+                                        placeholder="N° (00-99)"
+                                        className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white text-center text-2xl font-black"
+                                    />
+                                </div>
+                            )}
+                            {isExtra && prizeCount >= 3 && (
+                                <div>
+                                    <label className="text-gray-400 text-xs block mb-1">🥉 3er lugar</label>
+                                    <input
+                                        type="text"
+                                        maxLength={2}
+                                        value={winningNumber3}
+                                        onChange={(e) => setWinningNumber3(e.target.value.replace(/[^0-9]/g, ''))}
+                                        placeholder="N° (00-99)"
+                                        className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white text-center text-2xl font-black"
+                                    />
+                                </div>
+                            )}
                             <div className="flex gap-3">
                                 <button
                                     onClick={() => setSelectedDrawId(null)}
@@ -386,7 +491,7 @@ export default function AdminResultsPage() {
                         </div>
                     )}
 
-                    {!isCancelled && hasWinner && (
+                    {!isCancelled && hasWinner && !isExtra && (
                         <div className="flex gap-3 mt-3">
                             <button
                                 onClick={() => openWinnerModal(draw)}
@@ -404,6 +509,25 @@ export default function AdminResultsPage() {
                                     Liquidar Premios
                                 </button>
                             )}
+                        </div>
+                    )}
+
+                    {!isCancelled && hasWinner && isExtra && (
+                        <div className="mt-3 space-y-1 text-sm">
+                            <p className="text-gray-300">🥇 <span className="text-emerald-400 font-black">{draw.winning_number}</span> — {draw.prize_description_1}</p>
+                            {prizeCount >= 2 && draw.winning_number_2 && (
+                                <p className="text-gray-300">🥈 <span className="text-emerald-400 font-black">{draw.winning_number_2}</span> — {draw.prize_description_2}</p>
+                            )}
+                            {prizeCount >= 3 && draw.winning_number_3 && (
+                                <p className="text-gray-300">🥉 <span className="text-emerald-400 font-black">{draw.winning_number_3}</span> — {draw.prize_description_3}</p>
+                            )}
+                            <button
+                                onClick={() => openWinnerModal(draw)}
+                                disabled={submitting}
+                                className="w-full mt-2 py-2 bg-yellow-500/20 border border-yellow-500/50 text-yellow-400 rounded-xl font-bold text-sm"
+                            >
+                                ✏️ Modificar Ganadores
+                            </button>
                         </div>
                     )}
 
@@ -440,7 +564,6 @@ export default function AdminResultsPage() {
         groupedDraws[k].sort((a, b) => a.draw_time.localeCompare(b.draw_time));
     });
 
-    // 🆕 Todas las rifas (sin importar fecha)
     const todasLasRifas = allDraws
         .filter(d => d.is_extraordinary)
         .sort((a, b) => (a.draw_date + a.draw_time).localeCompare(b.draw_date + b.draw_time));
@@ -469,7 +592,6 @@ export default function AdminResultsPage() {
                     </div>
                 )}
 
-                {/* 🆕 Botón RIFAS desplegable */}
                 <div className="mb-6">
                     <button
                         onClick={() => setShowRifas(!showRifas)}
@@ -573,12 +695,12 @@ export default function AdminResultsPage() {
                 <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
                     <div className="bg-[#1e293b] rounded-2xl p-6 max-w-md w-full">
                         <h3 className="text-white font-black text-lg mb-4">
-                            {isCorrection ? '✏️ Modificar Número Ganador' : '⚠️ Fuera de Horario'}
+                            {isCorrection ? '✏️ Modificar Ganadores' : '⚠️ Fuera de Horario'}
                         </h3>
                         <p className="text-gray-300 text-sm mb-4">
                             {isCorrection 
-                                ? `Sorteo: ${lotteryMeta(currentDrawForAction.lottery_type).label} - ${currentDrawForAction.draw_time}\nNúmero actual: ${currentDrawForAction.winning_number}`
-                                : `El horario de gracia (1 hora después del sorteo) ha expirado. Ingrese su contraseña de administrador.`
+                                ? `Sorteo: ${currentDrawForAction.is_extraordinary ? `🎁 ${currentDrawForAction.description}` : `${lotteryMeta(currentDrawForAction.lottery_type).label} - ${currentDrawForAction.draw_time}`}`
+                                : `El horario de gracia ha expirado. Ingrese su contraseña de administrador.`
                             }
                         </p>
                         {isCorrection && (
@@ -598,14 +720,43 @@ export default function AdminResultsPage() {
                             className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white mb-4"
                             autoFocus
                         />
-                        <input
-                            type="text"
-                            maxLength={2}
-                            placeholder="Número ganador (00-99)"
-                            value={winningNumber}
-                            onChange={(e) => setWinningNumber(e.target.value.replace(/[^0-9]/g, ''))}
-                            className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white text-center text-2xl font-black mb-4"
-                        />
+                        <div className="mb-3">
+                            <label className="text-gray-400 text-xs block mb-1">🥇 1er lugar</label>
+                            <input
+                                type="text"
+                                maxLength={2}
+                                placeholder="Número (00-99)"
+                                value={winningNumber}
+                                onChange={(e) => setWinningNumber(e.target.value.replace(/[^0-9]/g, ''))}
+                                className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white text-center text-2xl font-black"
+                            />
+                        </div>
+                        {currentDrawForAction.is_extraordinary && (currentDrawForAction.prize_count || 1) >= 2 && (
+                            <div className="mb-3">
+                                <label className="text-gray-400 text-xs block mb-1">🥈 2do lugar</label>
+                                <input
+                                    type="text"
+                                    maxLength={2}
+                                    placeholder="Número (00-99)"
+                                    value={winningNumber2}
+                                    onChange={(e) => setWinningNumber2(e.target.value.replace(/[^0-9]/g, ''))}
+                                    className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white text-center text-2xl font-black"
+                                />
+                            </div>
+                        )}
+                        {currentDrawForAction.is_extraordinary && (currentDrawForAction.prize_count || 1) >= 3 && (
+                            <div className="mb-4">
+                                <label className="text-gray-400 text-xs block mb-1">🥉 3er lugar</label>
+                                <input
+                                    type="text"
+                                    maxLength={2}
+                                    placeholder="Número (00-99)"
+                                    value={winningNumber3}
+                                    onChange={(e) => setWinningNumber3(e.target.value.replace(/[^0-9]/g, ''))}
+                                    className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white text-center text-2xl font-black"
+                                />
+                            </div>
+                        )}
                         <div className="flex gap-3">
                             <button
                                 onClick={() => {
@@ -613,6 +764,8 @@ export default function AdminResultsPage() {
                                     setCurrentDrawForAction(null);
                                     setAdminPassword('');
                                     setWinningNumber('');
+                                    setWinningNumber2('');
+                                    setWinningNumber3('');
                                     setCorrectionReason('');
                                 }}
                                 className="flex-1 py-2 bg-white/10 rounded-xl text-gray-400"
@@ -675,7 +828,7 @@ export default function AdminResultsPage() {
 
             {showExtraModal && (
                 <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
-                    <div className="bg-[#1e293b] rounded-2xl p-6 max-w-md w-full">
+                    <div className="bg-[#1e293b] rounded-2xl p-6 max-w-md w-full max-h-[90vh] overflow-y-auto">
                         <h3 className="text-purple-400 font-black text-lg mb-4">
                             🎁 Crear Rifa
                         </h3>
@@ -683,10 +836,10 @@ export default function AdminResultsPage() {
                             Esta rifa aparecerá en la pestaña "RIFAS" del panel de apuestas del jugador y desaparecerá al día siguiente de su fecha.
                         </p>
 
-                        <label className="text-gray-400 text-xs font-black uppercase block mb-1">Descripción (ej: Motocicleta nueva)</label>
+                        <label className="text-gray-400 text-xs font-black uppercase block mb-1">Nombre de la rifa</label>
                         <input
                             type="text"
-                            placeholder="¿Qué se rifa?"
+                            placeholder="Ej: Rifa Motocicleta nueva"
                             value={extraDescription}
                             onChange={(e) => setExtraDescription(e.target.value)}
                             className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white mb-3"
@@ -728,8 +881,60 @@ export default function AdminResultsPage() {
                             placeholder="50000"
                             value={extraMaxExposure}
                             onChange={(e) => setExtraMaxExposure(e.target.value)}
-                            className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white mb-4"
+                            className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white mb-3"
                         />
+
+                        <label className="text-gray-400 text-xs font-black uppercase block mb-1">Cantidad de premios</label>
+                        <div className="flex gap-2 mb-4">
+                            {[1, 2, 3].map(n => (
+                                <button
+                                    key={n}
+                                    onClick={() => setExtraPrizeCount(n as 1 | 2 | 3)}
+                                    className={`flex-1 py-3 rounded-xl font-black text-sm ${
+                                        extraPrizeCount === n
+                                            ? 'bg-purple-600 text-white'
+                                            : 'bg-white/5 text-gray-400 border border-white/10'
+                                    }`}
+                                >
+                                    {n} premio{n > 1 ? 's' : ''}
+                                </button>
+                            ))}
+                        </div>
+
+                        <label className="text-gray-400 text-xs font-black uppercase block mb-1">🥇 Primer lugar</label>
+                        <input
+                            type="text"
+                            placeholder="Ej: Motocicleta nueva"
+                            value={extraPrize1}
+                            onChange={(e) => setExtraPrize1(e.target.value)}
+                            className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white mb-3"
+                        />
+
+                        {extraPrizeCount >= 2 && (
+                            <>
+                                <label className="text-gray-400 text-xs font-black uppercase block mb-1">🥈 Segundo lugar</label>
+                                <input
+                                    type="text"
+                                    placeholder="Ej: Cocina"
+                                    value={extraPrize2}
+                                    onChange={(e) => setExtraPrize2(e.target.value)}
+                                    className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white mb-3"
+                                />
+                            </>
+                        )}
+
+                        {extraPrizeCount >= 3 && (
+                            <>
+                                <label className="text-gray-400 text-xs font-black uppercase block mb-1">🥉 Tercer lugar</label>
+                                <input
+                                    type="text"
+                                    placeholder="Ej: Colchón"
+                                    value={extraPrize3}
+                                    onChange={(e) => setExtraPrize3(e.target.value)}
+                                    className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white mb-3"
+                                />
+                            </>
+                        )}
 
                         <div className="flex gap-3">
                             <button
@@ -740,6 +945,10 @@ export default function AdminResultsPage() {
                                     setExtraTime('');
                                     setExtraPrice('');
                                     setExtraMaxExposure('50000');
+                                    setExtraPrizeCount(1);
+                                    setExtraPrize1('');
+                                    setExtraPrize2('');
+                                    setExtraPrize3('');
                                 }}
                                 className="flex-1 py-2 bg-white/10 rounded-xl text-gray-400"
                             >
@@ -747,7 +956,7 @@ export default function AdminResultsPage() {
                             </button>
                             <button
                                 onClick={handleCreateExtra}
-                                disabled={submitting || !extraDescription || !extraDate || !extraTime || !extraPrice}
+                                disabled={submitting}
                                 className="flex-1 py-2 bg-purple-600 rounded-xl text-white font-bold disabled:opacity-50"
                             >
                                 {submitting ? 'Creando...' : 'Crear rifa'}

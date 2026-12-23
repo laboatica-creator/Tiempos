@@ -13,6 +13,10 @@ interface Draw {
     description?: string | null;
     is_extraordinary?: boolean;
     price_per_number?: number | null;
+    prize_count?: number | null;
+    prize_description_1?: string | null;
+    prize_description_2?: string | null;
+    prize_description_3?: string | null;
 }
 
 interface CartItem {
@@ -46,7 +50,6 @@ export default function BettingPage() {
     const [availableDates, setAvailableDates] = useState<string[]>([]);
 
     const todayCR = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Costa_Rica' });
-
     const hasExtras = draws.some(d => d.is_extraordinary && d.draw_date >= todayCR);
 
     useEffect(() => {
@@ -374,6 +377,7 @@ export default function BettingPage() {
                         ) : (
                             drawsForDate.map(draw => {
                                 const isCancelled = draw.status === 'CANCELLED';
+                                const prizeCount = draw.prize_count || 1;
                                 return (
                                     <button
                                         key={draw.id}
@@ -396,8 +400,21 @@ export default function BettingPage() {
                                                 {draw.is_extraordinary && draw.price_per_number && (
                                                     <p className="text-purple-400 text-xs font-black mt-1">₡{Number(draw.price_per_number).toLocaleString()} por número</p>
                                                 )}
+                                                {draw.is_extraordinary && (
+                                                    <div className="text-xs text-gray-300 mt-2 space-y-0.5">
+                                                        {draw.prize_description_1 && (
+                                                            <p>🥇 {draw.prize_description_1}</p>
+                                                        )}
+                                                        {prizeCount >= 2 && draw.prize_description_2 && (
+                                                            <p>🥈 {draw.prize_description_2}</p>
+                                                        )}
+                                                        {prizeCount >= 3 && draw.prize_description_3 && (
+                                                            <p>🥉 {draw.prize_description_3}</p>
+                                                        )}
+                                                    </div>
+                                                )}
                                             </div>
-                                            <span className={`text-xs px-2 py-1 rounded-full font-black ${
+                                            <span className={`text-xs px-2 py-1 rounded-full font-black ml-2 ${
                                                 isCancelled
                                                     ? 'bg-red-500/20 text-red-400'
                                                     : draw.status === 'OPEN'

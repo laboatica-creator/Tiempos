@@ -78,7 +78,108 @@ export default function Results() {
             <section className="grid grid-cols-1 md:grid-cols-2 gap-8">
                 {filteredResults.length > 0 ? filteredResults.map((result, idx) => {
                     const isCancelled = result.status === 'CANCELLED';
+                    const isRifa = result.is_extraordinary === true;
                     const isUpcoming = !isCancelled && result.status !== 'FINISHED';
+                    const prizeCount = result.prize_count || 1;
+
+                    // 🔥 RIFAS
+                    if (isRifa) {
+                        return (
+                            <div key={idx} className={`glass-panel p-6 overflow-hidden relative border ${
+                                isCancelled
+                                    ? 'opacity-60 border-red-500/30'
+                                    : isUpcoming
+                                        ? 'border-purple-500/30'
+                                        : 'border-purple-500/50'
+                            }`}>
+                                {isCancelled && (
+                                    <div className="absolute top-4 right-4 bg-red-500/20 text-red-400 px-3 py-1 rounded-full text-[10px] uppercase font-black tracking-widest ring-1 ring-red-500/50">
+                                        Cancelada
+                                    </div>
+                                )}
+                                {!isCancelled && isUpcoming && (
+                                    <div className="absolute top-4 right-4 bg-yellow-500/20 text-yellow-400 px-3 py-1 rounded-full text-[10px] uppercase font-black tracking-widest ring-1 ring-yellow-500/50">
+                                        Próxima
+                                    </div>
+                                )}
+                                {!isCancelled && !isUpcoming && (
+                                    <div className="absolute top-4 right-4 bg-purple-500/20 text-purple-400 px-3 py-1 rounded-full text-[10px] uppercase font-black tracking-widest ring-1 ring-purple-500/50">
+                                        Finalizada
+                                    </div>
+                                )}
+
+                                <div className="mb-4">
+                                    <h3 className={`text-2xl font-black ${isCancelled ? 'text-red-400 line-through' : 'text-purple-400'}`}>
+                                        🎁 {result.description || 'Rifa'}
+                                    </h3>
+                                    <p className="text-sm text-gray-400 font-bold uppercase tracking-tight">
+                                        {formatDisplayDate(result.draw_date)} • {result.draw_time}
+                                    </p>
+                                    {result.price_per_number && (
+                                        <p className="text-purple-400 text-xs font-black mt-1">
+                                            ₡{Number(result.price_per_number).toLocaleString()} por número
+                                        </p>
+                                    )}
+                                </div>
+
+                                {/* Premios */}
+                                <div className="space-y-1 text-xs mb-4 bg-black/20 rounded-xl p-3">
+                                    {result.prize_description_1 && (
+                                        <p className="text-gray-300">🥇 <span className="font-bold">{result.prize_description_1}</span></p>
+                                    )}
+                                    {prizeCount >= 2 && result.prize_description_2 && (
+                                        <p className="text-gray-300">🥈 <span className="font-bold">{result.prize_description_2}</span></p>
+                                    )}
+                                    {prizeCount >= 3 && result.prize_description_3 && (
+                                        <p className="text-gray-300">🥉 <span className="font-bold">{result.prize_description_3}</span></p>
+                                    )}
+                                </div>
+
+                                {/* Números ganadores si ya está finalizada */}
+                                {!isCancelled && !isUpcoming && result.winning_number && (
+                                    <div className="space-y-2">
+                                        <div className="flex items-center gap-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-3">
+                                            <span className="text-2xl">🥇</span>
+                                            <div className="flex-1">
+                                                <p className="text-[10px] text-gray-400 uppercase font-black">Primer lugar</p>
+                                                <p className="text-emerald-400 font-black text-2xl">{result.winning_number}</p>
+                                            </div>
+                                            <p className="text-white font-bold text-xs text-right">{result.prize_description_1}</p>
+                                        </div>
+                                        {prizeCount >= 2 && result.winning_number_2 && (
+                                            <div className="flex items-center gap-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-3">
+                                                <span className="text-2xl">🥈</span>
+                                                <div className="flex-1">
+                                                    <p className="text-[10px] text-gray-400 uppercase font-black">Segundo lugar</p>
+                                                    <p className="text-emerald-400 font-black text-2xl">{result.winning_number_2}</p>
+                                                </div>
+                                                <p className="text-white font-bold text-xs text-right">{result.prize_description_2}</p>
+                                            </div>
+                                        )}
+                                        {prizeCount >= 3 && result.winning_number_3 && (
+                                            <div className="flex items-center gap-3 bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-3">
+                                                <span className="text-2xl">🥉</span>
+                                                <div className="flex-1">
+                                                    <p className="text-[10px] text-gray-400 uppercase font-black">Tercer lugar</p>
+                                                    <p className="text-emerald-400 font-black text-2xl">{result.winning_number_3}</p>
+                                                </div>
+                                                <p className="text-white font-bold text-xs text-right">{result.prize_description_3}</p>
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+
+                                {isCancelled && (
+                                    <div className="flex justify-between text-[10px] text-red-400 uppercase font-black border-t border-red-500/10 pt-4 tracking-widest">
+                                        <span>Rifa cancelada</span>
+                                        <span>Apuestas reembolsadas</span>
+                                    </div>
+                                )}
+                            </div>
+                        );
+                    }
+
+                    // 🔥 SORTEOS NORMALES
                     return (
                         <div key={idx} className={`glass-panel p-6 overflow-hidden relative ${
                             isCancelled
