@@ -48,6 +48,8 @@ export default function BettingPage() {
     const [showNumberGrid, setShowNumberGrid] = useState(false);
     const [selectedDate, setSelectedDate] = useState<string>('');
     const [availableDates, setAvailableDates] = useState<string[]>([]);
+    // 🆕 Números ya vendidos en la rifa seleccionada
+    const [soldNumbers, setSoldNumbers] = useState<Set<string>>(new Set());
 
     const todayCR = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Costa_Rica' });
     const hasExtras = draws.some(d => d.is_extraordinary && d.draw_date >= todayCR);
@@ -110,6 +112,7 @@ export default function BettingPage() {
         setShowNumberGrid(false);
         setSelectedNumbers(new Set());
         setSelectedDate('');
+        setSoldNumbers(new Set());
     }, [selectedLottery]);
 
     const fetchData = async () => {
@@ -136,6 +139,19 @@ export default function BettingPage() {
         }
     };
 
+    // 🆕 Cargar números vendidos cuando es rifa
+    const fetchSoldNumbers = async (drawId: string) => {
+        try {
+            const token = sessionStorage.getItem('token');
+            const response = await api.get(`/bets/draw/${drawId}/sold-numbers`, token);
+            if (Array.isArray(response)) {
+                setSoldNumbers(new Set(response.map((r: any) => r.number)));
+            }
+        } catch (err) {
+            console.error('Error fetching sold numbers:', err);
+        }
+    };
+
     const handleDrawClick = (draw: Draw) => {
         if (draw.status === 'CANCELLED') {
             alert('Esta rifa fue cancelada.');
@@ -147,9 +163,20 @@ export default function BettingPage() {
         if (draw.is_extraordinary && draw.price_per_number) {
             setSelectedAmount(Number(draw.price_per_number));
         }
+        // 🆕 Si es rifa, cargar números vendidos
+        if (draw.is_extraordinary) {
+            setSoldNumbers(new Set());
+            fetchSoldNumbers(draw.id);
+        } else {
+            setSoldNumbers(new Set());
+        }
     };
 
     const handleNumberClick = (number: string) => {
+        // 🆕 Si el número está vendido en una rifa, no permitir
+        if (selectedDraw?.is_extraordinary && soldNumbers.has(number)) {
+            return;
+        }
         const newSelected = new Set(selectedNumbers);
         if (newSelected.has(number)) {
             newSelected.delete(number);
@@ -246,6 +273,7 @@ export default function BettingPage() {
             setSelectedDraw(null);
             setShowNumberGrid(false);
             setSelectedNumbers(new Set());
+            setSoldNumbers(new Set());
             fetchData();
         } catch (err) {
             alert('Error al realizar la apuesta');
@@ -471,21 +499,34 @@ export default function BettingPage() {
                                 {Array.from({ length: 100 }, (_, i) => {
                                     const num = i.toString().padStart(2, '0');
                                     const isSelected = selectedNumbers.has(num);
+                                    // 🆕 Verificar si está vendido (solo rifas)
+                                    const isSold = selectedDraw.is_extraordinary === true && soldNumbers.has(num);
                                     return (
                                         <button
                                             key={num}
                                             onClick={() => handleNumberClick(num)}
-                                            className={`flex items-center justify-center rounded-xl text-xl md:text-2xl font-black transition-all py-3 md:py-4 ${
-                                                isSelected
-                                                    ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-500/30'
-                                                    : 'bg-black/40 text-gray-300 hover:bg-white/10 hover:text-white border border-white/5'
+                                            disabled={isSold}
+                                            className={`flex items-center justify-center rounded-xl text-xl md:text-2xl font-black transition-all py-3 md:py-4 relative ${
+                                                isSold
+                                                    ? 'bg-gray-700/50 text-gray-600 cursor-not-allowed border border-gray-600/30'
+                                                    : isSelected
+                                                        ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-500/30'
+                                                        : 'bg-black/40 text-gray-300 hover:bg-white/10 hover:text-white border border-white/5'
                                             }`}
                                         >
                                             {num}
+                                            {isSold && (
+                                                <span className="absolute top-0.5 right-0.5 text-[8px]">🔒</span>
+                                            )}
                                         </button>
                                     );
                                 })}
                             </div>
+                            {selectedDraw.is_extraordinary && soldNumbers.size > 0 && (
+                                <p className="text-gray-400 text-xs mt-3 text-center">
+                                    🔒 Los números con candado ya fueron comprados
+                                </p>
+                            )}
                         </div>
 
                         <div className="bg-white/5 border border-white/10 rounded-2xl p-4 mb-6">
@@ -542,6 +583,7 @@ export default function BettingPage() {
                             onClick={() => {
                                 setShowNumberGrid(false);
                                 setSelectedNumbers(new Set());
+                                setSoldNumbers(new Set());
                             }}
                             className="w-full py-3 bg-white/5 border border-white/10 rounded-2xl text-gray-400 font-black text-sm uppercase tracking-wider mb-6"
                         >

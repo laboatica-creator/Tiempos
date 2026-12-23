@@ -12,4 +12,6 @@ router.post('/place', auth_middleware_1.authenticateJWT, bet_controller_1.placeB
 router.get('/exposure/:draw_id', auth_middleware_1.authenticateJWT, bet_controller_1.getNumberExposure);
 // Cancel a bet (Refunds money)
 router.post('/cancel/:betId', auth_middleware_1.authenticateJWT, bet_controller_1.cancelBet);
+// 🆕 Admin: obtener números vendidos de una rifa (con nombre del jugador)
+router.get('/draw/:drawId/sold-numbers', auth_middleware_1.authenticateJWT, bet_controller_1.getDrawSoldNumbers);
 exports.default = router;

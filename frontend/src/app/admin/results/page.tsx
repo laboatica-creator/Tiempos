@@ -73,6 +73,12 @@ export default function AdminResultsPage() {
     const [extraPrize2, setExtraPrize2] = useState('');
     const [extraPrize3, setExtraPrize3] = useState('');
 
+    // 🆕 Modal números vendidos
+    const [showSoldModal, setShowSoldModal] = useState(false);
+    const [soldDrawTarget, setSoldDrawTarget] = useState<Draw | null>(null);
+    const [soldNumbers, setSoldNumbers] = useState<any[]>([]);
+    const [soldLoading, setSoldLoading] = useState(false);
+
     const [showRifas, setShowRifas] = useState(false);
 
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Costa_Rica' });
@@ -310,6 +316,25 @@ export default function AdminResultsPage() {
         }
     };
 
+    // 🆕 Ver números vendidos de una rifa
+    const openSoldModal = async (draw: Draw) => {
+        setSoldDrawTarget(draw);
+        setSoldNumbers([]);
+        setShowSoldModal(true);
+        setSoldLoading(true);
+        try {
+            const token = sessionStorage.getItem('token');
+            const response = await api.get(`/bets/draw/${draw.id}/sold-numbers`, token);
+            if (Array.isArray(response)) {
+                setSoldNumbers(response);
+            }
+        } catch (err) {
+            console.error('Error fetching sold numbers:', err);
+        } finally {
+            setSoldLoading(false);
+        }
+    };
+
     const openExtraModal = () => {
         setExtraDescription('');
         setExtraDate('');
@@ -399,7 +424,7 @@ export default function AdminResultsPage() {
 
         return (
             <div 
-                className={`border rounded-2xl p-4 transition-all relative overflow-hidden ${
+                className={`border rounded-xl p-2.5 transition-all relative overflow-hidden ${
                     isCancelled
                         ? 'bg-red-500/5 border-red-500/30'
                         : isExtra
@@ -409,114 +434,121 @@ export default function AdminResultsPage() {
                                 : 'bg-yellow-500/5 border-yellow-500/30'
                 }`}
             >
-                <div className="absolute inset-0 flex items-center justify-center opacity-5 pointer-events-none">
-                    <span className="text-8xl">{isExtra ? '🎁' : meta.emoji}</span>
-                </div>
-
                 <div className="relative z-10">
-                    <div className="flex justify-between items-center mb-3">
-                        <div className="flex-1">
-                            <p className={`font-black text-lg ${isExtra ? 'text-purple-400' : 'text-white'}`}>
+                    {/* Fila 1: nombre + hora + estado */}
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <div className="flex-1 min-w-0">
+                            <p className={`font-black text-sm truncate ${isExtra ? 'text-purple-400' : 'text-white'}`}>
                                 {isExtra ? `🎁 ${draw.description || 'Rifa'}` : `${meta.emoji} ${meta.label}`}
                             </p>
-                            <p className="text-gray-400 text-sm font-bold">{draw.draw_time}</p>
-                            <p className="text-gray-500 text-xs">{formatDrawDate(draw.draw_date)}</p>
-                            {isExtra && draw.price_per_number && (
-                                <p className="text-purple-400 text-xs font-black mt-1">₡{Number(draw.price_per_number).toLocaleString()} por número</p>
-                            )}
+                            <p className="text-gray-400 text-[11px] font-bold">{draw.draw_time} · {formatDrawDate(draw.draw_date)}</p>
                         </div>
                         {isCancelled && (
-                            <span className="text-xs bg-red-500/20 text-red-400 px-3 py-1 rounded-full font-black">
+                            <span className="text-[10px] bg-red-500/20 text-red-400 px-2 py-0.5 rounded-full font-black shrink-0">
                                 CANCELADO
                             </span>
                         )}
                         {!isCancelled && hasWinner && !isExtra && (
-                            <div className="text-right">
-                                <p className="text-emerald-400 text-2xl font-black">{draw.winning_number}</p>
-                                <p className={`text-xs ${isSettled ? 'text-green-400' : 'text-yellow-400'}`}>
-                                    {isSettled ? 'Liquidado' : 'Por liquidar'}
-                                </p>
-                            </div>
+                            <span className="text-emerald-400 text-lg font-black shrink-0">{draw.winning_number}</span>
                         )}
                         {!isCancelled && hasWinner && isExtra && (
-                            <span className="text-xs bg-purple-500/20 text-purple-400 px-3 py-1 rounded-full font-black">
+                            <span className="text-[10px] bg-purple-500/20 text-purple-400 px-2 py-0.5 rounded-full font-black shrink-0">
                                 FINALIZADA
                             </span>
                         )}
                         {!isCancelled && !hasWinner && (
-                            <span className="text-xs bg-yellow-500/20 text-yellow-400 px-3 py-1 rounded-full">
+                            <span className="text-[10px] bg-yellow-500/20 text-yellow-400 px-2 py-0.5 rounded-full font-black shrink-0">
                                 Pendiente
                             </span>
                         )}
                     </div>
 
-                    {isExtra && (
-                        <div className="mb-3 text-xs space-y-1">
-                            {draw.prize_description_1 && (
-                                <p className="text-gray-300">🥇 <span className="font-bold">{draw.prize_description_1}</span></p>
-                            )}
-                            {prizeCount >= 2 && draw.prize_description_2 && (
-                                <p className="text-gray-300">🥈 <span className="font-bold">{draw.prize_description_2}</span></p>
-                            )}
-                            {prizeCount >= 3 && draw.prize_description_3 && (
-                                <p className="text-gray-300">🥉 <span className="font-bold">{draw.prize_description_3}</span></p>
+                    {/* Info rifa (premios) */}
+                    {isExtra && !isExpanded && (
+                        <div className="text-[10px] text-gray-300 space-y-0.5 mb-1.5">
+                            {draw.prize_description_1 && <p>🥇 {draw.prize_description_1}</p>}
+                            {prizeCount >= 2 && draw.prize_description_2 && <p>🥈 {draw.prize_description_2}</p>}
+                            {prizeCount >= 3 && draw.prize_description_3 && <p>🥉 {draw.prize_description_3}</p>}
+                            {draw.price_per_number && (
+                                <p className="text-purple-400 font-black">₡{Number(draw.price_per_number).toLocaleString()} / número</p>
                             )}
                         </div>
                     )}
 
+                    {/* Modo expandido para ingresar ganadores (no rifa) */}
                     {!isCancelled && !hasWinner && !isExpanded && (
-                        <button
-                            onClick={() => openWinnerModal(draw)}
-                            className="w-full py-3 bg-gradient-to-r from-emerald-600 to-emerald-500 rounded-xl text-white font-bold text-sm"
-                        >
-                            {isExtra ? 'Ingresar Números Ganadores' : 'Ingresar Número Ganador'}
-                        </button>
+                        <div className="flex gap-1.5">
+                            <button
+                                onClick={() => openWinnerModal(draw)}
+                                className="flex-1 py-1.5 bg-emerald-600 hover:bg-emerald-500 rounded-lg text-white font-bold text-[11px]"
+                            >
+                                {isExtra ? 'Ganadores' : 'Ganador'}
+                            </button>
+                            {isExtra && (
+                                <button
+                                    onClick={() => openSoldModal(draw)}
+                                    className="px-2 py-1.5 bg-purple-600/30 hover:bg-purple-600/50 border border-purple-500/50 text-purple-300 rounded-lg font-bold text-[11px]"
+                                    title="Ver números vendidos"
+                                >
+                                    👁️
+                                </button>
+                            )}
+                            {canCancel && (
+                                <button
+                                    onClick={() => openCancelModal(draw)}
+                                    className="px-2 py-1.5 bg-red-600/20 hover:bg-red-600/40 border border-red-500/50 text-red-400 rounded-lg font-bold text-[11px]"
+                                    title="Cancelar"
+                                >
+                                    🚫
+                                </button>
+                            )}
+                        </div>
                     )}
 
                     {!isCancelled && !hasWinner && isExpanded && (
-                        <div className="space-y-3 mt-2">
+                        <div className="space-y-2 mt-1.5">
                             <div>
-                                <label className="text-gray-400 text-xs block mb-1">🥇 1er lugar</label>
+                                <label className="text-gray-400 text-[10px] block mb-0.5">🥇 1er lugar</label>
                                 <input
                                     type="text"
                                     maxLength={2}
                                     value={winningNumber}
                                     onChange={(e) => setWinningNumber(e.target.value.replace(/[^0-9]/g, ''))}
-                                    placeholder="N° (00-99)"
-                                    className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white text-center text-2xl font-black"
+                                    placeholder="00-99"
+                                    className="w-full p-1.5 bg-black/40 border border-white/10 rounded-lg text-white text-center text-lg font-black"
                                     autoFocus
                                 />
                             </div>
                             {isExtra && prizeCount >= 2 && (
                                 <div>
-                                    <label className="text-gray-400 text-xs block mb-1">🥈 2do lugar</label>
+                                    <label className="text-gray-400 text-[10px] block mb-0.5">🥈 2do lugar</label>
                                     <input
                                         type="text"
                                         maxLength={2}
                                         value={winningNumber2}
                                         onChange={(e) => setWinningNumber2(e.target.value.replace(/[^0-9]/g, ''))}
-                                        placeholder="N° (00-99)"
-                                        className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white text-center text-2xl font-black"
+                                        placeholder="00-99"
+                                        className="w-full p-1.5 bg-black/40 border border-white/10 rounded-lg text-white text-center text-lg font-black"
                                     />
                                 </div>
                             )}
                             {isExtra && prizeCount >= 3 && (
                                 <div>
-                                    <label className="text-gray-400 text-xs block mb-1">🥉 3er lugar</label>
+                                    <label className="text-gray-400 text-[10px] block mb-0.5">🥉 3er lugar</label>
                                     <input
                                         type="text"
                                         maxLength={2}
                                         value={winningNumber3}
                                         onChange={(e) => setWinningNumber3(e.target.value.replace(/[^0-9]/g, ''))}
-                                        placeholder="N° (00-99)"
-                                        className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white text-center text-2xl font-black"
+                                        placeholder="00-99"
+                                        className="w-full p-1.5 bg-black/40 border border-white/10 rounded-lg text-white text-center text-lg font-black"
                                     />
                                 </div>
                             )}
-                            <div className="flex gap-3">
+                            <div className="flex gap-1.5">
                                 <button
                                     onClick={() => setSelectedDrawId(null)}
-                                    className="flex-1 py-2 bg-white/10 rounded-xl text-gray-400 text-sm"
+                                    className="flex-1 py-1.5 bg-white/10 rounded-lg text-gray-400 text-[11px]"
                                 >
                                     Cancelar
                                 </button>
@@ -526,20 +558,20 @@ export default function AdminResultsPage() {
                                         handleSetWinner();
                                     }}
                                     disabled={submitting || !winningNumber}
-                                    className="flex-1 py-2 bg-emerald-600 rounded-xl text-white font-bold text-sm disabled:opacity-50"
+                                    className="flex-1 py-1.5 bg-emerald-600 rounded-lg text-white font-bold text-[11px] disabled:opacity-50"
                                 >
-                                    {submitting ? 'Guardando...' : 'Guardar'}
+                                    {submitting ? '...' : 'Guardar'}
                                 </button>
                             </div>
                         </div>
                     )}
 
                     {!isCancelled && hasWinner && !isExtra && (
-                        <div className="flex gap-3 mt-3">
+                        <div className="flex gap-1.5">
                             <button
                                 onClick={() => openWinnerModal(draw)}
                                 disabled={submitting}
-                                className="flex-1 py-2 bg-yellow-500/20 border border-yellow-500/50 text-yellow-400 rounded-xl font-bold text-sm"
+                                className="flex-1 py-1.5 bg-yellow-500/20 border border-yellow-500/50 text-yellow-400 rounded-lg font-bold text-[11px]"
                             >
                                 ✏️ Modificar
                             </button>
@@ -547,50 +579,49 @@ export default function AdminResultsPage() {
                                 <button
                                     onClick={() => handleLiquidate(draw)}
                                     disabled={submitting}
-                                    className="flex-1 py-2 bg-gradient-to-r from-blue-600 to-blue-500 rounded-xl text-white font-bold text-sm"
+                                    className="flex-1 py-1.5 bg-blue-600 hover:bg-blue-500 rounded-lg text-white font-bold text-[11px]"
                                 >
-                                    Liquidar Premios
+                                    Liquidar
                                 </button>
                             )}
                         </div>
                     )}
 
                     {!isCancelled && hasWinner && isExtra && (
-                        <div className="mt-3 space-y-1 text-sm">
-                            <p className="text-gray-300">🥇 <span className="text-emerald-400 font-black">{draw.winning_number}</span> — {draw.prize_description_1}</p>
+                        <div className="text-[10px] text-gray-300 space-y-0.5 mb-1.5">
+                            <p>🥇 <span className="text-emerald-400 font-black">{draw.winning_number}</span> — {draw.prize_description_1}</p>
                             {prizeCount >= 2 && draw.winning_number_2 && (
-                                <p className="text-gray-300">🥈 <span className="text-emerald-400 font-black">{draw.winning_number_2}</span> — {draw.prize_description_2}</p>
+                                <p>🥈 <span className="text-emerald-400 font-black">{draw.winning_number_2}</span> — {draw.prize_description_2}</p>
                             )}
                             {prizeCount >= 3 && draw.winning_number_3 && (
-                                <p className="text-gray-300">🥉 <span className="text-emerald-400 font-black">{draw.winning_number_3}</span> — {draw.prize_description_3}</p>
+                                <p>🥉 <span className="text-emerald-400 font-black">{draw.winning_number_3}</span> — {draw.prize_description_3}</p>
                             )}
-                            <button
-                                onClick={() => openWinnerModal(draw)}
-                                disabled={submitting}
-                                className="w-full mt-2 py-2 bg-yellow-500/20 border border-yellow-500/50 text-yellow-400 rounded-xl font-bold text-sm"
-                            >
-                                ✏️ Modificar Ganadores
-                            </button>
+                            <div className="flex gap-1.5 mt-1.5">
+                                <button
+                                    onClick={() => openWinnerModal(draw)}
+                                    disabled={submitting}
+                                    className="flex-1 py-1.5 bg-yellow-500/20 border border-yellow-500/50 text-yellow-400 rounded-lg font-bold text-[11px]"
+                                >
+                                    ✏️ Modificar
+                                </button>
+                                <button
+                                    onClick={() => openSoldModal(draw)}
+                                    className="px-2 py-1.5 bg-purple-600/30 hover:bg-purple-600/50 border border-purple-500/50 text-purple-300 rounded-lg font-bold text-[11px]"
+                                    title="Ver números vendidos"
+                                >
+                                    👁️
+                                </button>
+                            </div>
                         </div>
-                    )}
-
-                    {canCancel && (
-                        <button
-                            onClick={() => openCancelModal(draw)}
-                            disabled={submitting}
-                            className="w-full mt-3 py-2 bg-red-600/20 border border-red-500/50 text-red-400 rounded-xl font-bold text-sm"
-                        >
-                            🚫 Cancelar
-                        </button>
                     )}
 
                     {canDelete && (
                         <button
                             onClick={() => openDeleteModal(draw)}
                             disabled={submitting}
-                            className="w-full mt-2 py-2 bg-red-600 border border-red-400 text-white rounded-xl font-black text-sm"
+                            className="w-full mt-1.5 py-1.5 bg-red-600 border border-red-400 text-white rounded-lg font-black text-[11px]"
                         >
-                            🗑️ Borrar rifa definitivamente
+                            🗑️ Borrar rifa
                         </button>
                     )}
                 </div>
@@ -617,27 +648,26 @@ export default function AdminResultsPage() {
         groupedDraws[k].sort((a, b) => a.draw_time.localeCompare(b.draw_time));
     });
 
-    // 🔥 RIFAS: solo las de hoy en adelante (desaparecen al día siguiente del sorteo)
     const todasLasRifas = allDraws
         .filter(d => d.is_extraordinary && d.draw_date >= today)
         .sort((a, b) => (a.draw_date + a.draw_time).localeCompare(b.draw_date + b.draw_time));
 
     return (
-        <main className="min-h-screen bg-gradient-to-br from-gray-900 to-gray-800 p-4">
-            <div className="max-w-6xl mx-auto">
-                <div className="flex justify-between items-center mb-6 p-4 bg-white/5 rounded-2xl">
+        <main className="min-h-screen bg-gradient-to-br from-gray-900 to-gray-800 p-3">
+            <div className="max-w-7xl mx-auto">
+                <div className="flex justify-between items-center mb-4 p-3 bg-white/5 rounded-xl">
                     <div>
-                        <h1 className="text-white text-2xl font-black">🎰 Liquidación de Sorteos</h1>
-                        <p className="text-gray-400 text-xs">Registro de números ganadores</p>
+                        <h1 className="text-white text-xl font-black">🎰 Liquidación de Sorteos</h1>
+                        <p className="text-gray-400 text-[10px]">Registro de números ganadores</p>
                     </div>
                     <div className="text-right">
-                        <p className="text-gray-400 text-xs">Hora CR</p>
-                        <p className="text-emerald-400 text-sm font-black">{currentTime}</p>
+                        <p className="text-gray-400 text-[10px]">Hora CR</p>
+                        <p className="text-emerald-400 text-xs font-black">{currentTime}</p>
                     </div>
                 </div>
 
                 {message && (
-                    <div className={`mb-6 p-4 rounded-2xl ${
+                    <div className={`mb-4 p-2.5 rounded-xl text-sm ${
                         message.type === 'success' 
                             ? 'bg-emerald-500/20 border border-emerald-500/50 text-emerald-400' 
                             : 'bg-red-500/20 border border-red-500/50 text-red-400'
@@ -646,30 +676,30 @@ export default function AdminResultsPage() {
                     </div>
                 )}
 
-                <div className="mb-6">
+                <div className="mb-4">
                     <button
                         onClick={() => setShowRifas(!showRifas)}
-                        className="w-full py-4 bg-gradient-to-r from-purple-600 to-purple-500 rounded-2xl text-white font-black text-lg flex items-center justify-between px-6"
+                        className="w-full py-2.5 bg-gradient-to-r from-purple-600 to-purple-500 rounded-xl text-white font-black text-sm flex items-center justify-between px-4"
                     >
                         <span>🎁 RIFAS ({todasLasRifas.length})</span>
                         <span>{showRifas ? '▲' : '▼'}</span>
                     </button>
 
                     {showRifas && (
-                        <div className="mt-4 p-4 bg-purple-500/5 border border-purple-500/20 rounded-2xl">
+                        <div className="mt-3 p-3 bg-purple-500/5 border border-purple-500/20 rounded-xl">
                             <button
                                 onClick={openExtraModal}
-                                className="w-full mb-4 py-3 bg-purple-600 hover:bg-purple-500 rounded-xl text-white font-black text-sm"
+                                className="w-full mb-3 py-2 bg-purple-600 hover:bg-purple-500 rounded-lg text-white font-black text-xs"
                             >
                                 ➕ CREAR NUEVA RIFA
                             </button>
 
                             {todasLasRifas.length === 0 ? (
-                                <div className="py-8 text-center">
-                                    <p className="text-gray-400 text-sm">No hay rifas activas. Crea una con el botón de arriba.</p>
+                                <div className="py-4 text-center">
+                                    <p className="text-gray-400 text-xs">No hay rifas activas.</p>
                                 </div>
                             ) : (
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2">
                                     {todasLasRifas.map(draw => <DrawCard key={draw.id} draw={draw} />)}
                                 </div>
                             )}
@@ -677,22 +707,22 @@ export default function AdminResultsPage() {
                     )}
                 </div>
 
-                <div className="bg-white/5 border border-white/10 rounded-2xl p-4 mb-6">
+                <div className="bg-white/5 border border-white/10 rounded-xl p-2.5 mb-3">
                     <button
                         onClick={() => setShowDateSearch(!showDateSearch)}
-                        className="w-full flex justify-between items-center text-white font-bold"
+                        className="w-full flex justify-between items-center text-white font-bold text-sm"
                     >
                         <span>📅 BUSCAR SORTEOS ANTIGUOS</span>
                         <span className="text-gray-400">{showDateSearch ? '▲' : '▼'}</span>
                     </button>
                     
                     {showDateSearch && (
-                        <div className="mt-4">
+                        <div className="mt-2 flex gap-2">
                             <input
                                 type="date"
                                 value={searchDate}
                                 onChange={(e) => setSearchDate(e.target.value)}
-                                className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white"
+                                className="flex-1 p-2 bg-black/40 border border-white/10 rounded-lg text-white text-sm"
                             />
                             <button
                                 onClick={() => {
@@ -702,7 +732,7 @@ export default function AdminResultsPage() {
                                         setSelectedDrawId(null);
                                     }
                                 }}
-                                className="w-full mt-3 py-3 bg-emerald-600 rounded-xl text-white font-bold"
+                                className="px-4 py-2 bg-emerald-600 rounded-lg text-white font-bold text-sm"
                             >
                                 Buscar
                             </button>
@@ -710,26 +740,26 @@ export default function AdminResultsPage() {
                     )}
                 </div>
 
-                <div className="text-center mb-6">
-                    <p className="text-gray-400 text-sm">Mostrando sorteos del:</p>
-                    <p className="text-white font-black text-2xl">{formatDrawDate(filterDate)}</p>
+                <div className="text-center mb-3">
+                    <p className="text-gray-400 text-[10px]">Mostrando sorteos del:</p>
+                    <p className="text-white font-black text-base">{formatDrawDate(filterDate)}</p>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {Object.keys(groupedDraws).map(lotteryType => {
                         const meta = lotteryMeta(lotteryType);
                         const list = groupedDraws[lotteryType];
                         return (
                             <div key={lotteryType}>
-                                <div className="flex items-center gap-2 mb-4 pb-2 border-b border-white/10">
-                                    <span className="text-3xl">{meta.emoji}</span>
-                                    <h2 className="text-white font-black text-xl uppercase">{meta.label}</h2>
-                                    <span className="text-gray-500 text-sm ml-auto">{list.length} sorteos</span>
+                                <div className="flex items-center gap-1.5 mb-2 pb-1 border-b border-white/10">
+                                    <span className="text-xl">{meta.emoji}</span>
+                                    <h2 className="text-white font-black text-sm uppercase">{meta.label}</h2>
+                                    <span className="text-gray-500 text-[10px] ml-auto">{list.length}</span>
                                 </div>
-                                <div className="space-y-4">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                     {list.length === 0 ? (
-                                        <div className="bg-white/5 border border-white/10 rounded-2xl p-8 text-center">
-                                            <p className="text-gray-400">No hay sorteos {meta.label} para esta fecha</p>
+                                        <div className="col-span-full bg-white/5 border border-white/10 rounded-xl p-4 text-center">
+                                            <p className="text-gray-400 text-xs">No hay sorteos {meta.label}</p>
                                         </div>
                                     ) : (
                                         list.map(draw => <DrawCard key={draw.id} draw={draw} />)
@@ -740,10 +770,12 @@ export default function AdminResultsPage() {
                     })}
                 </div>
 
-                <div className="text-center mt-8 pt-4 border-t border-white/10">
-                    <p className="text-gray-600 text-xs">© 2026 Tiempos Pro. Todos los derechos reservados.</p>
+                <div className="text-center mt-6 pt-3 border-t border-white/10">
+                    <p className="text-gray-600 text-[10px]">© 2026 Tiempos Pro. Todos los derechos reservados.</p>
                 </div>
             </div>
+
+            {/* Modales (los mismos de antes, sin cambios) */}
 
             {showPasswordModal && currentDrawForAction && (
                 <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
@@ -918,6 +950,58 @@ export default function AdminResultsPage() {
                                 {submitting ? 'Borrando...' : 'Sí, borrar'}
                             </button>
                         </div>
+                    </div>
+                </div>
+            )}
+
+            {/* 🆕 Modal números vendidos */}
+            {showSoldModal && soldDrawTarget && (
+                <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
+                    <div className="bg-[#1e293b] rounded-2xl p-6 max-w-lg w-full max-h-[85vh] flex flex-col">
+                        <div className="flex justify-between items-center mb-4">
+                            <h3 className="text-purple-400 font-black text-lg">
+                                👁️ Números Vendidos
+                            </h3>
+                            <button
+                                onClick={() => {
+                                    setShowSoldModal(false);
+                                    setSoldDrawTarget(null);
+                                    setSoldNumbers([]);
+                                }}
+                                className="text-gray-400 hover:text-white text-xl"
+                            >
+                                ✕
+                            </button>
+                        </div>
+                        <p className="text-gray-300 text-sm mb-3">
+                            🎁 {soldDrawTarget.description}
+                        </p>
+                        {soldLoading ? (
+                            <div className="flex justify-center py-8">
+                                <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-purple-500"></div>
+                            </div>
+                        ) : soldNumbers.length === 0 ? (
+                            <div className="py-8 text-center">
+                                <p className="text-gray-400 text-sm">Aún no hay números vendidos.</p>
+                            </div>
+                        ) : (
+                            <>
+                                <div className="bg-purple-500/10 border border-purple-500/30 rounded-xl p-3 mb-3 text-center">
+                                    <p className="text-purple-400 font-black text-sm">
+                                        {soldNumbers.length} números vendidos
+                                    </p>
+                                </div>
+                                <div className="overflow-y-auto flex-1 space-y-1.5">
+                                    {soldNumbers.map((s: any, idx: number) => (
+                                        <div key={idx} className="flex justify-between items-center bg-black/40 rounded-lg px-3 py-2">
+                                            <span className="text-emerald-400 font-black text-lg">{s.number}</span>
+                                            <span className="text-white text-sm">{s.full_name}</span>
+                                            <span className="text-gray-400 text-xs">₡{Number(s.amount).toLocaleString()}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            </>
+                        )}
                     </div>
                 </div>
             )}

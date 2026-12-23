@@ -9,12 +9,11 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.getNumberExposure = exports.cancelBet = exports.getUserBets = exports.placeBet = void 0;
+exports.getDrawSoldNumbers = exports.getNumberExposure = exports.cancelBet = exports.getUserBets = exports.placeBet = void 0;
 const db_1 = require("../database/db");
 const MAX_BET_PER_NUMBER_PER_USER = 20000;
 const MAX_TOTAL_BET_PER_NUMBER_PER_DRAW = 100000;
 const PAYOUT_MULTIPLIER = 90;
-// Helper para parsear fechas de forma segura (Fix Error 3)
 const getDrawClosingTime = (drawDate, drawTime) => {
     try {
         const dateStr = drawDate instanceof Date ? drawDate.toISOString().split('T')[0] : drawDate.toString();
@@ -39,7 +38,7 @@ const placeBet = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
         yield client.query('BEGIN');
         // 1. Verificar sorteo y validar horario de cierre (20 minutos antes)
-        const drawRes = yield client.query(`SELECT status, draw_date, draw_time, lottery_type FROM draws WHERE id = $1 FOR SHARE`, [draw_id]);
+        const drawRes = yield client.query(`SELECT status, draw_date, draw_time, lottery_type, is_extraordinary, description FROM draws WHERE id = $1 FOR UPDATE`, [draw_id]);
         if (drawRes.rows.length === 0)
             throw new Error('Sorteo no encontrado.');
         const draw = drawRes.rows[0];
@@ -52,16 +51,39 @@ const placeBet = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
         if (draw.status !== 'OPEN') {
             throw new Error('El sorteo no está abierto para apuestas.');
         }
+        // 🔥 RIFAS (extraordinarios): un número = un jugador. Bloquear si ya fue comprado.
+        if (draw.is_extraordinary) {
+            const requestedNumbers = bets.map((b) => b.number);
+            // Verificar duplicados dentro de la misma solicitud
+            const uniqueNumbers = new Set(requestedNumbers);
+            if (uniqueNumbers.size !== requestedNumbers.length) {
+                throw new Error('No puede comprar el mismo número dos veces en una rifa.');
+            }
+            // Verificar si algún número ya fue vendido (a cualquier jugador, en apuestas no canceladas)
+            const takenRes = yield client.query(`SELECT bi.number, u.full_name
+                 FROM bet_items bi
+                 JOIN bets b ON bi.bet_id = b.id
+                 JOIN users u ON b.user_id = u.id
+                 WHERE b.draw_id = $1 
+                   AND b.status NOT IN ('CANCELLED', 'refunded')
+                   AND bi.number = ANY($2::text[])`, [draw_id, requestedNumbers]);
+            if (takenRes.rows.length > 0) {
+                const takenList = takenRes.rows.map(r => r.number).join(', ');
+                throw new Error(`Los siguientes números ya fueron comprados: ${takenList}`);
+            }
+        }
         let totalAmount = 0;
         for (const b of bets) {
             if (b.amount < 100)
                 throw new Error('Monto mínimo ₡100');
             totalAmount += b.amount;
-            const exposureRes = yield client.query(`SELECT current_exposure, max_exposure, is_closed FROM draw_exposure WHERE draw_id = $1 AND number = $2 FOR UPDATE`, [draw_id, b.number]);
-            if (exposureRes.rows.length > 0) {
-                const exp = exposureRes.rows[0];
-                if (exp.is_closed || (Number(exp.current_exposure) + b.amount) > Number(exp.max_exposure)) {
-                    throw new Error(`El número ${b.number} ya no acepta más apuestas para este sorteo.`);
+            if (!draw.is_extraordinary) {
+                const exposureRes = yield client.query(`SELECT current_exposure, max_exposure, is_closed FROM draw_exposure WHERE draw_id = $1 AND number = $2 FOR UPDATE`, [draw_id, b.number]);
+                if (exposureRes.rows.length > 0) {
+                    const exp = exposureRes.rows[0];
+                    if (exp.is_closed || (Number(exp.current_exposure) + b.amount) > Number(exp.max_exposure)) {
+                        throw new Error(`El número ${b.number} ya no acepta más apuestas para este sorteo.`);
+                    }
                 }
             }
         }
@@ -74,20 +96,23 @@ const placeBet = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
         const bonusUsed = Math.min(Number(wallet.bonus_balance), totalAmount);
         const balanceUsed = totalAmount - bonusUsed;
         yield client.query(`UPDATE wallets SET balance = balance - $1, bonus_balance = bonus_balance - $2, total_bets = total_bets + $3 WHERE user_id = $4`, [balanceUsed, bonusUsed, totalAmount, userId]);
-        // 🔥 Multi-tenant: obtener owner_id del usuario para guardarlo en bets y wallet_transactions
         const userOwnerRes = yield client.query(`SELECT owner_id FROM users WHERE id = $1`, [userId]);
         const ownerId = userOwnerRes.rows.length > 0 ? userOwnerRes.rows[0].owner_id : null;
-        // 3. Crear Apuesta (con owner_id)
+        // 3. Crear Apuesta
         const betTicketRes = yield client.query(`INSERT INTO bets (user_id, draw_id, total_amount, bonus_amount, status, payment_method, owner_id) 
              VALUES ($1, $2, $3, $4, 'ACTIVE', 'wallet', $5) RETURNING id`, [userId, draw_id, totalAmount, bonusUsed, ownerId]);
         const betId = betTicketRes.rows[0].id;
         for (const b of bets) {
             yield client.query(`INSERT INTO bet_items (bet_id, number, amount, status) VALUES ($1, $2, $3, 'PENDING')`, [betId, b.number, b.amount]);
-            yield client.query(`INSERT INTO draw_exposure (draw_id, number, current_exposure) VALUES ($1, $2, $3)
-                 ON CONFLICT (draw_id, number) DO UPDATE SET current_exposure = draw_exposure.current_exposure + $3`, [draw_id, b.number, b.amount]);
+            if (!draw.is_extraordinary) {
+                yield client.query(`INSERT INTO draw_exposure (draw_id, number, current_exposure) VALUES ($1, $2, $3)
+                     ON CONFLICT (draw_id, number) DO UPDATE SET current_exposure = draw_exposure.current_exposure + $3`, [draw_id, b.number, b.amount]);
+            }
         }
         yield client.query(`INSERT INTO wallet_transactions (wallet_id, type, amount, description, reference_id, owner_id) 
-             VALUES ((SELECT id FROM wallets WHERE user_id = $1), 'BET', $2, $3, $4, $5)`, [userId, totalAmount, `Apuesta: ${draw.lottery_type} ${draw.draw_time}`, betId, ownerId]);
+             VALUES ((SELECT id FROM wallets WHERE user_id = $1), 'BET', $2, $3, $4, $5)`, [userId, totalAmount, draw.is_extraordinary
+                ? `Rifa: ${draw.description || 'Rifa'}`
+                : `Apuesta: ${draw.lottery_type} ${draw.draw_time}`, betId, ownerId]);
         yield client.query('COMMIT');
         res.status(201).json({ message: '¡Apuesta exitosa!', bet_id: betId });
     }
@@ -106,8 +131,12 @@ const getUserBets = (req, res) => __awaiter(void 0, void 0, void 0, function* ()
         const userId = (_a = req.user) === null || _a === void 0 ? void 0 : _a.id;
         const { date } = req.query;
         let query = `
-            SELECT b.*, d.lottery_type, d.draw_date, d.draw_time,
-            (SELECT json_agg(bi.*) FROM bet_items bi WHERE bi.bet_id = b.id) as items
+            SELECT b.*, 
+                   d.lottery_type, d.draw_date, d.draw_time, 
+                   d.description, d.is_extraordinary, d.prize_count,
+                   d.prize_description_1, d.prize_description_2, d.prize_description_3,
+                   d.winning_number, d.winning_number_2, d.winning_number_3,
+                   (SELECT json_agg(bi.*) FROM bet_items bi WHERE bi.bet_id = b.id) as items
             FROM bets b
             JOIN draws d ON b.draw_id = d.id
             WHERE b.user_id = $1
@@ -168,3 +197,21 @@ const getNumberExposure = (req, res) => __awaiter(void 0, void 0, void 0, functi
     }
 });
 exports.getNumberExposure = getNumberExposure;
+// 🆕 Para admin: obtener números vendidos de una rifa (con nombre del jugador)
+const getDrawSoldNumbers = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
+    const { drawId } = req.params;
+    try {
+        const result = yield db_1.pool.query(`SELECT bi.number, bi.amount, u.full_name, u.email, b.created_at
+             FROM bet_items bi
+             JOIN bets b ON bi.bet_id = b.id
+             JOIN users u ON b.user_id = u.id
+             WHERE b.draw_id = $1 AND b.status NOT IN ('CANCELLED', 'refunded')
+             ORDER BY bi.number ASC`, [drawId]);
+        res.json(result.rows);
+    }
+    catch (error) {
+        console.error('Error fetching sold numbers:', error);
+        res.status(500).json({ error: 'Error al obtener números vendidos' });
+    }
+});
+exports.getDrawSoldNumbers = getDrawSoldNumbers;

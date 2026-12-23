@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { placeBet, getNumberExposure, getUserBets, cancelBet } from '../controllers/bet.controller';
+import { placeBet, getNumberExposure, getUserBets, cancelBet, getDrawSoldNumbers } from '../controllers/bet.controller';
 import { authenticateJWT } from '../middlewares/auth.middleware';
 
 const router = Router();
@@ -15,5 +15,8 @@ router.get('/exposure/:draw_id', authenticateJWT, getNumberExposure);
 
 // Cancel a bet (Refunds money)
 router.post('/cancel/:betId', authenticateJWT, cancelBet);
+
+// 🆕 Admin: obtener números vendidos de una rifa (con nombre del jugador)
+router.get('/draw/:drawId/sold-numbers', authenticateJWT, getDrawSoldNumbers);
 
 export default router;
