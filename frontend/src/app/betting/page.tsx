@@ -135,7 +135,7 @@ export default function BettingPage() {
 
     const handleDrawClick = (draw: Draw) => {
         if (draw.status === 'CANCELLED') {
-            alert('Este sorteo fue cancelado.');
+            alert('Esta rifa fue cancelada.');
             return;
         }
         setSelectedDraw(draw);
@@ -163,7 +163,7 @@ export default function BettingPage() {
     const handleAddToCart = () => {
         if (!selectedDraw) return;
         if (selectedDraw.status === 'CANCELLED') {
-            alert('Este sorteo fue cancelado.');
+            alert('Esta rifa fue cancelada.');
             return;
         }
         if (selectedNumbers.size === 0) {
@@ -174,7 +174,7 @@ export default function BettingPage() {
         const newItem: CartItem = {
             draw_id: selectedDraw.id,
             draw_info: selectedDraw.is_extraordinary
-                ? `🎁 ${selectedDraw.description || 'Extraordinario'} - ${formatDrawDate(selectedDraw.draw_date)} ${selectedDraw.draw_time}`
+                ? `🎁 ${selectedDraw.description || 'Rifa'} - ${formatDrawDate(selectedDraw.draw_date)} ${selectedDraw.draw_time}`
                 : `${lotteryLabel(selectedDraw.lottery_type)} - ${formatDrawDate(selectedDraw.draw_date)} ${selectedDraw.draw_time}`,
             numbers: Array.from(selectedNumbers).sort(),
             amount: selectedAmount
@@ -336,7 +336,7 @@ export default function BettingPage() {
                                     : 'bg-purple-500/10 text-purple-400 border border-purple-500/30'
                             }`}
                         >
-                            🎁 EXTRA
+                            🎁 RIFAS
                         </button>
                     )}
                 </div>
@@ -365,11 +365,11 @@ export default function BettingPage() {
                 {!showNumberGrid && selectedDate && (
                     <div className="space-y-3 mb-6">
                         <p className="text-gray-400 text-xs mb-2">
-                            {selectedLottery === 'EXTRA' ? 'Sorteos extraordinarios' : `Sorteos del ${formatDrawDate(selectedDate)}`}
+                            {selectedLottery === 'EXTRA' ? '🎁 Rifas activas' : `Sorteos del ${formatDrawDate(selectedDate)}`}
                         </p>
                         {drawsForDate.length === 0 ? (
                             <div className="bg-white/5 border border-white/10 rounded-2xl p-8 text-center">
-                                <p className="text-gray-400">No hay sorteos disponibles</p>
+                                <p className="text-gray-400">No hay rifas disponibles</p>
                             </div>
                         ) : (
                             drawsForDate.map(draw => {
@@ -390,7 +390,7 @@ export default function BettingPage() {
                                         <div className="flex justify-between items-center">
                                             <div className="flex-1">
                                                 <p className={`font-bold ${isCancelled ? 'text-red-400 line-through' : draw.is_extraordinary ? 'text-purple-400' : 'text-white'}`}>
-                                                    {draw.is_extraordinary ? `🎁 ${draw.description || 'Sorteo Extraordinario'}` : lotteryLabel(draw.lottery_type)}
+                                                    {draw.is_extraordinary ? `🎁 ${draw.description || 'Rifa'}` : lotteryLabel(draw.lottery_type)}
                                                 </p>
                                                 <p className="text-gray-400 text-sm">{draw.draw_time}</p>
                                                 {draw.is_extraordinary && draw.price_per_number && (
@@ -420,11 +420,11 @@ export default function BettingPage() {
                             <div className="flex justify-between items-center">
                                 <div>
                                     <p className="text-gray-400 text-xs">
-                                        {selectedDraw.is_extraordinary ? '🎁 Sorteo Extraordinario' : 'Sorteo seleccionado'}
+                                        {selectedDraw.is_extraordinary ? '🎁 Rifa' : 'Sorteo seleccionado'}
                                     </p>
                                     <p className={`font-bold ${selectedDraw.is_extraordinary ? 'text-purple-400' : 'text-white'}`}>
                                         {selectedDraw.is_extraordinary
-                                            ? `${selectedDraw.description || 'Extraordinario'} - ${formatDrawDate(selectedDraw.draw_date)} ${selectedDraw.draw_time}`
+                                            ? `${selectedDraw.description || 'Rifa'} - ${formatDrawDate(selectedDraw.draw_date)} ${selectedDraw.draw_time}`
                                             : `${lotteryLabel(selectedDraw.lottery_type)} - ${formatDrawDate(selectedDraw.draw_date)} ${selectedDraw.draw_time}`}
                                     </p>
                                 </div>
@@ -476,7 +476,7 @@ export default function BettingPage() {
                             {selectedDraw.is_extraordinary && selectedDraw.price_per_number ? (
                                 <div className="bg-purple-500/10 border border-purple-500/30 rounded-xl p-4 text-center">
                                     <p className="text-purple-400 font-black text-2xl">₡{Number(selectedDraw.price_per_number).toLocaleString()}</p>
-                                    <p className="text-gray-400 text-xs mt-1">Precio fijo para este sorteo extraordinario</p>
+                                    <p className="text-gray-400 text-xs mt-1">Precio fijo para esta rifa</p>
                                 </div>
                             ) : (
                                 <div className="flex gap-3">
@@ -528,7 +528,7 @@ export default function BettingPage() {
                             }}
                             className="w-full py-3 bg-white/5 border border-white/10 rounded-2xl text-gray-400 font-black text-sm uppercase tracking-wider mb-6"
                         >
-                            ← CAMBIAR SORTEO
+                            ← CAMBIAR RIFA
                         </button>
                     </>
                 )}

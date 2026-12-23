@@ -31,6 +31,7 @@ const lotteryMeta = (type: string): { label: string; emoji: string } => {
 
 export default function AdminResultsPage() {
     const [draws, setDraws] = useState<Draw[]>([]);
+    const [allDraws, setAllDraws] = useState<Draw[]>([]);
     const [loading, setLoading] = useState(true);
     const [selectedDrawId, setSelectedDrawId] = useState<string | null>(null);
     const [winningNumber, setWinningNumber] = useState('');
@@ -49,13 +50,15 @@ export default function AdminResultsPage() {
     const [cancelPassword, setCancelPassword] = useState('');
     const [cancelDrawTarget, setCancelDrawTarget] = useState<Draw | null>(null);
 
-    // 🆕 Modal para crear sorteo extraordinario
     const [showExtraModal, setShowExtraModal] = useState(false);
     const [extraDescription, setExtraDescription] = useState('');
     const [extraDate, setExtraDate] = useState('');
     const [extraTime, setExtraTime] = useState('');
     const [extraPrice, setExtraPrice] = useState('');
     const [extraMaxExposure, setExtraMaxExposure] = useState('50000');
+
+    // 🆕 Sección RIFAS desplegable
+    const [showRifas, setShowRifas] = useState(false);
 
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Costa_Rica' });
     const [filterDate, setFilterDate] = useState(today);
@@ -84,6 +87,7 @@ export default function AdminResultsPage() {
             const response = await api.get('/draws', token);
             
             if (Array.isArray(response)) {
+                setAllDraws(response);
                 const filtered = response.filter((draw: Draw) => draw.draw_date === filterDate);
                 setDraws(filtered);
             } else if (response.error) {
@@ -232,7 +236,6 @@ export default function AdminResultsPage() {
         }
     };
 
-    // 🆕 Crear sorteo extraordinario
     const openExtraModal = () => {
         setExtraDescription('');
         setExtraDate('');
@@ -244,7 +247,7 @@ export default function AdminResultsPage() {
 
     const handleCreateExtra = async () => {
         if (!extraDescription || !extraDate || !extraTime || !extraPrice) {
-            setMessage({ type: 'error', text: 'Complete todos los campos del sorteo extraordinario' });
+            setMessage({ type: 'error', text: 'Complete todos los campos de la rifa' });
             return;
         }
 
@@ -268,18 +271,18 @@ export default function AdminResultsPage() {
             if (response.error) {
                 setMessage({ type: 'error', text: response.error });
             } else {
-                setMessage({ type: 'success', text: `🎁 Sorteo extraordinario creado: ${extraDescription}` });
+                setMessage({ type: 'success', text: `🎁 Rifa creada: ${extraDescription}` });
                 setShowExtraModal(false);
                 setExtraDescription('');
                 setExtraDate('');
                 setExtraTime('');
                 setExtraPrice('');
                 setExtraMaxExposure('50000');
-                setFilterDate(extraDate);
+                setShowRifas(true);
                 fetchDraws();
             }
         } catch (err) {
-            setMessage({ type: 'error', text: 'Error al crear el sorteo extraordinario' });
+            setMessage({ type: 'error', text: 'Error al crear la rifa' });
         } finally {
             setSubmitting(false);
         }
@@ -314,7 +317,7 @@ export default function AdminResultsPage() {
                     <div className="flex justify-between items-center mb-3">
                         <div className="flex-1">
                             <p className={`font-black text-lg ${isExtra ? 'text-purple-400' : 'text-white'}`}>
-                                {isExtra ? `🎁 ${draw.description || 'Extraordinario'}` : `${meta.emoji} ${meta.label}`}
+                                {isExtra ? `🎁 ${draw.description || 'Rifa'}` : `${meta.emoji} ${meta.label}`}
                             </p>
                             <p className="text-gray-400 text-sm font-bold">{draw.draw_time}</p>
                             <p className="text-gray-500 text-xs">{formatDrawDate(draw.draw_date)}</p>
@@ -410,7 +413,7 @@ export default function AdminResultsPage() {
                             disabled={submitting}
                             className="w-full mt-3 py-2 bg-red-600/20 border border-red-500/50 text-red-400 rounded-xl font-bold text-sm"
                         >
-                            🚫 Cancelar Sorteo
+                            🚫 Cancelar
                         </button>
                     )}
                 </div>
@@ -437,7 +440,10 @@ export default function AdminResultsPage() {
         groupedDraws[k].sort((a, b) => a.draw_time.localeCompare(b.draw_time));
     });
 
-    const extraordinaryDraws = draws.filter(d => d.is_extraordinary);
+    // 🆕 Todas las rifas (sin importar fecha)
+    const todasLasRifas = allDraws
+        .filter(d => d.is_extraordinary)
+        .sort((a, b) => (a.draw_date + a.draw_time).localeCompare(b.draw_date + b.draw_time));
 
     return (
         <main className="min-h-screen bg-gradient-to-br from-gray-900 to-gray-800 p-4">
@@ -463,13 +469,37 @@ export default function AdminResultsPage() {
                     </div>
                 )}
 
-                {/* 🆕 Botón Crear Sorteo Extraordinario */}
-                <button
-                    onClick={openExtraModal}
-                    className="w-full mb-6 py-4 bg-gradient-to-r from-purple-600 to-purple-500 rounded-2xl text-white font-black text-lg"
-                >
-                    ➕ CREAR SORTEO EXTRAORDINARIO
-                </button>
+                {/* 🆕 Botón RIFAS desplegable */}
+                <div className="mb-6">
+                    <button
+                        onClick={() => setShowRifas(!showRifas)}
+                        className="w-full py-4 bg-gradient-to-r from-purple-600 to-purple-500 rounded-2xl text-white font-black text-lg flex items-center justify-between px-6"
+                    >
+                        <span>🎁 RIFAS ({todasLasRifas.length})</span>
+                        <span>{showRifas ? '▲' : '▼'}</span>
+                    </button>
+
+                    {showRifas && (
+                        <div className="mt-4 p-4 bg-purple-500/5 border border-purple-500/20 rounded-2xl">
+                            <button
+                                onClick={openExtraModal}
+                                className="w-full mb-4 py-3 bg-purple-600 hover:bg-purple-500 rounded-xl text-white font-black text-sm"
+                            >
+                                ➕ CREAR NUEVA RIFA
+                            </button>
+
+                            {todasLasRifas.length === 0 ? (
+                                <div className="py-8 text-center">
+                                    <p className="text-gray-400 text-sm">No hay rifas creadas. Crea la primera con el botón de arriba.</p>
+                                </div>
+                            ) : (
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    {todasLasRifas.map(draw => <DrawCard key={draw.id} draw={draw} />)}
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </div>
 
                 <div className="bg-white/5 border border-white/10 rounded-2xl p-4 mb-6">
                     <button
@@ -508,20 +538,6 @@ export default function AdminResultsPage() {
                     <p className="text-gray-400 text-sm">Mostrando sorteos del:</p>
                     <p className="text-white font-black text-2xl">{formatDrawDate(filterDate)}</p>
                 </div>
-
-                {/* 🆕 Sección de sorteos extraordinarios */}
-                {extraordinaryDraws.length > 0 && (
-                    <div className="mb-8">
-                        <div className="flex items-center gap-2 mb-4 pb-2 border-b border-purple-500/30">
-                            <span className="text-3xl">🎁</span>
-                            <h2 className="text-purple-400 font-black text-xl uppercase">Extraordinarios</h2>
-                            <span className="text-gray-500 text-sm ml-auto">{extraordinaryDraws.length} sorteos</span>
-                        </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            {extraordinaryDraws.map(draw => <DrawCard key={draw.id} draw={draw} />)}
-                        </div>
-                    </div>
-                )}
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     {Object.keys(groupedDraws).map(lotteryType => {
@@ -619,10 +635,10 @@ export default function AdminResultsPage() {
                 <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
                     <div className="bg-[#1e293b] rounded-2xl p-6 max-w-md w-full">
                         <h3 className="text-white font-black text-lg mb-4">
-                            🚫 Cancelar Sorteo
+                            🚫 Cancelar {cancelDrawTarget.is_extraordinary ? 'Rifa' : 'Sorteo'}
                         </h3>
                         <p className="text-gray-300 text-sm mb-4">
-                            Sorteo: <span className="font-bold text-white">{cancelDrawTarget.is_extraordinary ? `🎁 ${cancelDrawTarget.description}` : `${lotteryMeta(cancelDrawTarget.lottery_type).label} - ${cancelDrawTarget.draw_time}`}</span><br />
+                            {cancelDrawTarget.is_extraordinary ? `🎁 ${cancelDrawTarget.description}` : `${lotteryMeta(cancelDrawTarget.lottery_type).label} - ${cancelDrawTarget.draw_time}`}<br />
                             Fecha: {formatDrawDate(cancelDrawTarget.draw_date)}<br /><br />
                             <span className="text-red-400 font-bold">⚠️ Esta acción devolverá automáticamente todas las apuestas a los jugadores y NO se puede deshacer.</span>
                         </p>
@@ -650,28 +666,27 @@ export default function AdminResultsPage() {
                                 disabled={submitting || !cancelPassword}
                                 className="flex-1 py-2 bg-red-600 rounded-xl text-white font-bold disabled:opacity-50"
                             >
-                                {submitting ? 'Cancelando...' : 'Sí, cancelar sorteo'}
+                                {submitting ? 'Cancelando...' : 'Sí, cancelar'}
                             </button>
                         </div>
                     </div>
                 </div>
             )}
 
-            {/* 🆕 Modal Crear Sorteo Extraordinario */}
             {showExtraModal && (
                 <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
                     <div className="bg-[#1e293b] rounded-2xl p-6 max-w-md w-full">
                         <h3 className="text-purple-400 font-black text-lg mb-4">
-                            🎁 Crear Sorteo Extraordinario
+                            🎁 Crear Rifa
                         </h3>
                         <p className="text-gray-300 text-xs mb-4">
-                            Este sorteo aparecerá en la pestaña "EXTRA" del panel de apuestas y desaparecerá al día siguiente de su fecha. El resultado quedará en el historial.
+                            Esta rifa aparecerá en la pestaña "RIFAS" del panel de apuestas del jugador y desaparecerá al día siguiente de su fecha.
                         </p>
 
                         <label className="text-gray-400 text-xs font-black uppercase block mb-1">Descripción (ej: Motocicleta nueva)</label>
                         <input
                             type="text"
-                            placeholder="¿Qué se sortea?"
+                            placeholder="¿Qué se rifa?"
                             value={extraDescription}
                             onChange={(e) => setExtraDescription(e.target.value)}
                             className="w-full p-3 bg-black/40 border border-white/10 rounded-xl text-white mb-3"
@@ -735,7 +750,7 @@ export default function AdminResultsPage() {
                                 disabled={submitting || !extraDescription || !extraDate || !extraTime || !extraPrice}
                                 className="flex-1 py-2 bg-purple-600 rounded-xl text-white font-bold disabled:opacity-50"
                             >
-                                {submitting ? 'Creando...' : 'Crear sorteo'}
+                                {submitting ? 'Creando...' : 'Crear rifa'}
                             </button>
                         </div>
                     </div>
