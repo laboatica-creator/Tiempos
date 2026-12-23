@@ -30,8 +30,8 @@ export default function AdminSettingsPage() {
   const [systemLimits, setSystemLimits] = useState<SystemLimit[]>([]);
   const [savingLimits, setSavingLimits] = useState(false);
 
-  // 🔥 Detectar rol
-  const [isOwner, setIsOwner] = useState(false);
+  // null = desconocido, true = OWNER, false = no OWNER (ADMIN)
+  const [isOwner, setIsOwner] = useState<boolean | null>(null);
 
   useEffect(() => {
     // Detectar rol
@@ -39,18 +39,21 @@ export default function AdminSettingsPage() {
       const raw = sessionStorage.getItem('user');
       if (raw) {
         const u = JSON.parse(raw);
-        if (u.role === 'OWNER') setIsOwner(true);
+        setIsOwner(u.role === 'OWNER');
+      } else {
+        setIsOwner(false);
       }
     } catch (e) {
       console.error('Error parsing user:', e);
+      setIsOwner(false);
     }
 
     fetchSettings();
   }, []);
 
-  // 🔥 Solo ADMIN puede ver/editar los márgenes globales
+  // 🔥 Solo ADMIN (isOwner === false) puede ver/editar los márgenes globales
   useEffect(() => {
-    if (!isOwner) {
+    if (isOwner === false) {
       fetchSystemLimits();
     }
   }, [isOwner]);
@@ -96,8 +99,7 @@ export default function AdminSettingsPage() {
         setSystemLimits(res.system_limits);
       }
     } catch (err) {
-      // 🔥 Si es 403 (no es superadmin), no mostrar error
-      console.warn('No se pudieron cargar system limits (probablemente sin permisos):', err);
+      console.warn('No se pudieron cargar system limits:', err);
     }
   };
 
@@ -148,7 +150,7 @@ export default function AdminSettingsPage() {
   };
 
   return (
-    <ProtectedRoute role="ADMIN">
+    <ProtectedRoute role={['ADMIN', 'OWNER']}>
       <div className="max-w-4xl mx-auto p-10 space-y-10 animate-in fade-in duration-500">
         <header className="flex justify-between items-center bg-[#1e293b] p-8 rounded-3xl border border-blue-500/20 shadow-2xl">
           <div>
@@ -234,7 +236,7 @@ export default function AdminSettingsPage() {
             </button>
 
             {/* 🔥 MÁRGENES GLOBALES: solo ADMIN */}
-            {!isOwner && (
+            {isOwner === false && (
               <section className="glass-panel p-8 space-y-6">
                 <h2 className="text-xl font-black text-amber-400 uppercase tracking-tight italic">Márgenes Globales (System Limits)</h2>
                 <p className="text-gray-500 text-[10px] font-bold uppercase tracking-widest">
