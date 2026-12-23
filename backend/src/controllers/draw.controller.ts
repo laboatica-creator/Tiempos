@@ -78,12 +78,11 @@ export const getDraws = async (req: AuthRequest, res: Response) => {
         `;
         const params: any[] = [];
 
-        // 🔥 Regla:
-        // - Sorteos normales (is_extraordinary = FALSE): globales, visibles para todos
-        // - Rifas (is_extraordinary = TRUE): solo para el dueño que las creó (o superadmin)
+        // 🔥 Separación total: si req.ownerId existe (OWNER o jugador bajo dueño), solo ve sorteos de su owner.
+        // Superadmin (req.ownerId === null) ve todo.
         if (req.ownerId) {
             params.push(req.ownerId);
-            query += ` AND (d.is_extraordinary = FALSE OR d.owner_id = $${params.length} OR d.owner_id IS NULL)`;
+            query += ` AND d.owner_id = $${params.length}`;
         }
 
         if (date) {
@@ -131,14 +130,18 @@ export const setWinningNumber = async (req: AuthRequest, res: Response) => {
         if (drawRes.rows.length === 0) throw new Error('Sorteo no encontrado.');
         const draw = drawRes.rows[0];
 
+        // 🔥 Separación total: solo bloquear a OWNER/jugador si el sorteo pertenece a OTRO owner.
+        // Superadmin (ownerId null) no se bloquea.
         if (req.ownerId && draw.owner_id && draw.owner_id !== req.ownerId) {
-            throw new Error('No tienes permisos sobre este sorteo.');
+            await client.query('ROLLBACK');
+            return res.status(403).json({ error: 'No tienes permisos sobre este sorteo.' });
         }
         
         const isExtra = draw.is_extraordinary === true;
 
         if (isExtra && draw.prize_count && draw.prize_count > 1) {
             if (!winning_number || (draw.prize_count >= 2 && !winning_number_2) || (draw.prize_count >= 3 && !winning_number_3)) {
+                await client.query('ROLLBACK');
                 return res.status(400).json({ error: `Esta rifa tiene ${draw.prize_count} premios. Debe ingresar todos los números ganadores.` });
             }
         }
@@ -157,11 +160,13 @@ export const setWinningNumber = async (req: AuthRequest, res: Response) => {
             );
             
             if (adminCheck.rows.length === 0) {
+                await client.query('ROLLBACK');
                 return res.status(403).json({ error: 'No autorizado.' });
             }
             
             const isValidPassword = await bcrypt.compare(admin_password, adminCheck.rows[0].password_hash);
             if (!isValidPassword) {
+                await client.query('ROLLBACK');
                 return res.status(403).json({ error: 'Contraseña incorrecta.' });
             }
         }
@@ -257,13 +262,12 @@ export const setWinningNumber = async (req: AuthRequest, res: Response) => {
             
             await client.query('COMMIT');
             
-            res.json({ 
+            return res.json({ 
                 message: `🎁 Rifa finalizada. Ganadores notificados.`,
                 is_correction: isCorrection,
                 is_rifa: true,
                 prize_count: prizeCount
             });
-            return;
         }
         
         if (isCorrection) {
@@ -418,7 +422,8 @@ export const cancelDraw = async (req: AuthRequest, res: Response) => {
         if (drawRes.rows.length === 0) throw new Error('Draw not found');
         
         if (req.ownerId && drawRes.rows[0].owner_id && drawRes.rows[0].owner_id !== req.ownerId) {
-            throw new Error('No tienes permisos sobre este sorteo.');
+            await client.query('ROLLBACK');
+            return res.status(403).json({ error: 'No tienes permisos sobre este sorteo.' });
         }
         
         if (drawRes.rows[0].status === 'FINISHED') throw new Error('Cannot cancel a finished draw');
@@ -493,7 +498,8 @@ export const deleteDraw = async (req: AuthRequest, res: Response) => {
         const draw = drawRes.rows[0];
         
         if (req.ownerId && draw.owner_id && draw.owner_id !== req.ownerId) {
-            throw new Error('No tienes permisos sobre esta rifa.');
+            await client.query('ROLLBACK');
+            return res.status(403).json({ error: 'No tienes permisos sobre esta rifa.' });
         }
         
         if (!draw.is_extraordinary) throw new Error('Solo se pueden borrar rifas extraordinarias');
@@ -557,7 +563,8 @@ export const liquidateDraw = async (req: AuthRequest, res: Response) => {
         const draw = drawRes.rows[0];
 
         if (req.ownerId && draw.owner_id && draw.owner_id !== req.ownerId) {
-            throw new Error('No tienes permisos sobre este sorteo.');
+            await client.query('ROLLBACK');
+            return res.status(403).json({ error: 'No tienes permisos sobre este sorteo.' });
         }
         
         if (!draw.winning_number) throw new Error('El sorteo no tiene número ganador');

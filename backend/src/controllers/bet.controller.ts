@@ -35,12 +35,21 @@ export const placeBet = async (req: AuthRequest, res: Response) => {
 
         // 1. Verificar sorteo y validar horario de cierre (20 minutos antes)
         const drawRes = await client.query(
-            `SELECT status, draw_date, draw_time, lottery_type, is_extraordinary, description FROM draws WHERE id = $1 FOR UPDATE`, 
+            `SELECT status, draw_date, draw_time, lottery_type, is_extraordinary, description, owner_id FROM draws WHERE id = $1 FOR UPDATE`, 
             [draw_id]
         );
         
         if (drawRes.rows.length === 0) throw new Error('Sorteo no encontrado.');
         const draw = drawRes.rows[0];
+
+        // 🔥 Separación total: el jugador solo puede apostar a sorteos de su mismo owner_id.
+        // (superadmin no apuesta; si un jugador no tiene owner_id, no puede apostar a sorteos de un owner)
+        const userOwnerRes = await client.query(`SELECT owner_id FROM users WHERE id = $1`, [userId]);
+        const userOwnerId = userOwnerRes.rows.length > 0 ? userOwnerRes.rows[0].owner_id : null;
+        
+        if (draw.owner_id && userOwnerId !== draw.owner_id) {
+            throw new Error('No puedes apostar a sorteos de otro dueño.');
+        }
         
         const closeTime = getDrawClosingTime(draw.draw_date, draw.draw_time);
         const now = new Date();
@@ -54,22 +63,17 @@ export const placeBet = async (req: AuthRequest, res: Response) => {
             throw new Error('El sorteo no está abierto para apuestas.');
         }
 
-        // 🔥 RIFAS (extraordinarios): un número = un jugador. Bloquear si ya fue comprado.
+        // 🔥 RIFAS: un número = un jugador
         if (draw.is_extraordinary) {
             const requestedNumbers: string[] = bets.map((b: any) => b.number);
-            
-            // Verificar duplicados dentro de la misma solicitud
             const uniqueNumbers = new Set(requestedNumbers);
             if (uniqueNumbers.size !== requestedNumbers.length) {
                 throw new Error('No puede comprar el mismo número dos veces en una rifa.');
             }
             
-            // Verificar si algún número ya fue vendido (a cualquier jugador, en apuestas no canceladas)
             const takenRes = await client.query(
-                `SELECT bi.number, u.full_name
-                 FROM bet_items bi
+                `SELECT bi.number FROM bet_items bi
                  JOIN bets b ON bi.bet_id = b.id
-                 JOIN users u ON b.user_id = u.id
                  WHERE b.draw_id = $1 
                    AND b.status NOT IN ('CANCELLED', 'refunded')
                    AND bi.number = ANY($2::text[])`,
@@ -117,10 +121,9 @@ export const placeBet = async (req: AuthRequest, res: Response) => {
             [balanceUsed, bonusUsed, totalAmount, userId]
         );
 
-        const userOwnerRes = await client.query(`SELECT owner_id FROM users WHERE id = $1`, [userId]);
-        const ownerId = userOwnerRes.rows.length > 0 ? userOwnerRes.rows[0].owner_id : null;
-
         // 3. Crear Apuesta
+        const ownerId = userOwnerId || draw.owner_id || null;
+
         const betTicketRes = await client.query(
             `INSERT INTO bets (user_id, draw_id, total_amount, bonus_amount, status, payment_method, owner_id) 
              VALUES ($1, $2, $3, $4, 'ACTIVE', 'wallet', $5) RETURNING id`,
@@ -238,10 +241,13 @@ export const getNumberExposure = async (req: Request, res: Response) => {
     }
 };
 
-// 🆕 Para admin: obtener números vendidos de una rifa (con nombre del jugador)
 export const getDrawSoldNumbers = async (req: AuthRequest, res: Response) => {
     const { drawId } = req.params;
     try {
+        const drawRes = await pool.query(`SELECT owner_id FROM draws WHERE id = $1`, [drawId]);
+        if (drawRes.rows.length > 0 && req.ownerId && drawRes.rows[0].owner_id && drawRes.rows[0].owner_id !== req.ownerId) {
+            return res.status(403).json({ error: 'No tienes permisos sobre esta rifa.' });
+        }
         const result = await pool.query(
             `SELECT bi.number, bi.amount, u.full_name, u.email, b.created_at
              FROM bet_items bi

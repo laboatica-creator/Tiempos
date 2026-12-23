@@ -82,12 +82,11 @@ const getDraws = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
             WHERE 1=1
         `;
         const params = [];
-        // 🔥 Regla:
-        // - Sorteos normales (is_extraordinary = FALSE): globales, visibles para todos
-        // - Rifas (is_extraordinary = TRUE): solo para el dueño que las creó (o superadmin)
+        // 🔥 Separación total: si req.ownerId existe (OWNER o jugador bajo dueño), solo ve sorteos de su owner.
+        // Superadmin (req.ownerId === null) ve todo.
         if (req.ownerId) {
             params.push(req.ownerId);
-            query += ` AND (d.is_extraordinary = FALSE OR d.owner_id = $${params.length} OR d.owner_id IS NULL)`;
+            query += ` AND d.owner_id = $${params.length}`;
         }
         if (date) {
             params.push(date);
@@ -127,12 +126,16 @@ const setWinningNumber = (req, res) => __awaiter(void 0, void 0, void 0, functio
         if (drawRes.rows.length === 0)
             throw new Error('Sorteo no encontrado.');
         const draw = drawRes.rows[0];
+        // 🔥 Separación total: solo bloquear a OWNER/jugador si el sorteo pertenece a OTRO owner.
+        // Superadmin (ownerId null) no se bloquea.
         if (req.ownerId && draw.owner_id && draw.owner_id !== req.ownerId) {
-            throw new Error('No tienes permisos sobre este sorteo.');
+            yield client.query('ROLLBACK');
+            return res.status(403).json({ error: 'No tienes permisos sobre este sorteo.' });
         }
         const isExtra = draw.is_extraordinary === true;
         if (isExtra && draw.prize_count && draw.prize_count > 1) {
             if (!winning_number || (draw.prize_count >= 2 && !winning_number_2) || (draw.prize_count >= 3 && !winning_number_3)) {
+                yield client.query('ROLLBACK');
                 return res.status(400).json({ error: `Esta rifa tiene ${draw.prize_count} premios. Debe ingresar todos los números ganadores.` });
             }
         }
@@ -144,10 +147,12 @@ const setWinningNumber = (req, res) => __awaiter(void 0, void 0, void 0, functio
         if (necesitaPassword) {
             const adminCheck = yield client.query(`SELECT password_hash FROM users WHERE id = $1 AND role = ANY($2::text[])`, [userId, ['ADMIN', 'OWNER']]);
             if (adminCheck.rows.length === 0) {
+                yield client.query('ROLLBACK');
                 return res.status(403).json({ error: 'No autorizado.' });
             }
             const isValidPassword = yield bcrypt_1.default.compare(admin_password, adminCheck.rows[0].password_hash);
             if (!isValidPassword) {
+                yield client.query('ROLLBACK');
                 return res.status(403).json({ error: 'Contraseña incorrecta.' });
             }
         }
@@ -206,13 +211,12 @@ const setWinningNumber = (req, res) => __awaiter(void 0, void 0, void 0, functio
                      updated_at = NOW()
                  WHERE id = $6`, [winning_number, winning_number_2 || null, winning_number_3 || null, userId, isCorrection ? userId : null, drawId]);
             yield client.query('COMMIT');
-            res.json({
+            return res.json({
                 message: `🎁 Rifa finalizada. Ganadores notificados.`,
                 is_correction: isCorrection,
                 is_rifa: true,
                 prize_count: prizeCount
             });
-            return;
         }
         if (isCorrection) {
             const previousWinners = yield client.query(`SELECT bi.*, b.user_id, w.id as winning_id, w.amount as prize_amount
@@ -314,7 +318,8 @@ const cancelDraw = (req, res) => __awaiter(void 0, void 0, void 0, function* () 
         if (drawRes.rows.length === 0)
             throw new Error('Draw not found');
         if (req.ownerId && drawRes.rows[0].owner_id && drawRes.rows[0].owner_id !== req.ownerId) {
-            throw new Error('No tienes permisos sobre este sorteo.');
+            yield client.query('ROLLBACK');
+            return res.status(403).json({ error: 'No tienes permisos sobre este sorteo.' });
         }
         if (drawRes.rows[0].status === 'FINISHED')
             throw new Error('Cannot cancel a finished draw');
@@ -369,7 +374,8 @@ const deleteDraw = (req, res) => __awaiter(void 0, void 0, void 0, function* () 
             throw new Error('Rifa no encontrada');
         const draw = drawRes.rows[0];
         if (req.ownerId && draw.owner_id && draw.owner_id !== req.ownerId) {
-            throw new Error('No tienes permisos sobre esta rifa.');
+            yield client.query('ROLLBACK');
+            return res.status(403).json({ error: 'No tienes permisos sobre esta rifa.' });
         }
         if (!draw.is_extraordinary)
             throw new Error('Solo se pueden borrar rifas extraordinarias');
@@ -420,7 +426,8 @@ const liquidateDraw = (req, res) => __awaiter(void 0, void 0, void 0, function* 
             throw new Error('Sorteo no encontrado');
         const draw = drawRes.rows[0];
         if (req.ownerId && draw.owner_id && draw.owner_id !== req.ownerId) {
-            throw new Error('No tienes permisos sobre este sorteo.');
+            yield client.query('ROLLBACK');
+            return res.status(403).json({ error: 'No tienes permisos sobre este sorteo.' });
         }
         if (!draw.winning_number)
             throw new Error('El sorteo no tiene número ganador');
