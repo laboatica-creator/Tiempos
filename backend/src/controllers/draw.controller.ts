@@ -79,7 +79,7 @@ export const getDraws = async (req: Request, res: Response) => {
             query += ` AND d.draw_date >= $${params.length} AND d.status = 'OPEN'`;
         }
 
-        query += ` ORDER BY d.draw_date ASC, d.draw_time ASC LIMIT 100`;
+        query += ` ORDER BY d.draw_date ASC, d.draw_time ASC LIMIT 500`;
 
         const result = await pool.query(query, params);
         let draws = result.rows;

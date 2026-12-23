@@ -82,7 +82,7 @@ const getDraws = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
             params.push(today);
             query += ` AND d.draw_date >= $${params.length} AND d.status = 'OPEN'`;
         }
-        query += ` ORDER BY d.draw_date ASC, d.draw_time ASC LIMIT 100`;
+        query += ` ORDER BY d.draw_date ASC, d.draw_time ASC LIMIT 500`;
         const result = yield db_1.pool.query(query, params);
         let draws = result.rows;
         if (status === 'ACTIVE') {
