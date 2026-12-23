@@ -25,7 +25,6 @@ const isDrawOpenForBets = (drawTime: string, drawDate: string): boolean => {
 export const createDraw = async (req: AuthRequest, res: Response) => {
     const { lottery_type, draw_date, draw_time, min_bet, max_bet, max_exposure_limit, description, is_extraordinary, price_per_number, prize_count, prize_description_1, prize_description_2, prize_description_3 } = req.body;
     try {
-        // 🔥 Multi-tenant: guardar owner_id del creador (null para superadmin global)
         const ownerId = req.ownerId ?? null;
 
         const result = await pool.query(
@@ -79,11 +78,12 @@ export const getDraws = async (req: AuthRequest, res: Response) => {
         `;
         const params: any[] = [];
 
-        // 🔥 Multi-tenant: si es OWNER (o cualquier usuario con ownerId), filtrar por su owner_id.
-        // Superadmin (ownerId null) ve todo.
+        // 🔥 Regla:
+        // - Sorteos normales (is_extraordinary = FALSE): globales, visibles para todos
+        // - Rifas (is_extraordinary = TRUE): solo para el dueño que las creó (o superadmin)
         if (req.ownerId) {
             params.push(req.ownerId);
-            query += ` AND d.owner_id = $${params.length}`;
+            query += ` AND (d.is_extraordinary = FALSE OR d.owner_id = $${params.length} OR d.owner_id IS NULL)`;
         }
 
         if (date) {
@@ -131,7 +131,6 @@ export const setWinningNumber = async (req: AuthRequest, res: Response) => {
         if (drawRes.rows.length === 0) throw new Error('Sorteo no encontrado.');
         const draw = drawRes.rows[0];
 
-        // 🔥 Seguridad: OWNER solo puede modificar sorteos de SU owner_id
         if (req.ownerId && draw.owner_id && draw.owner_id !== req.ownerId) {
             throw new Error('No tienes permisos sobre este sorteo.');
         }
@@ -418,7 +417,6 @@ export const cancelDraw = async (req: AuthRequest, res: Response) => {
         const drawRes = await client.query(`SELECT status, owner_id FROM draws WHERE id = $1 FOR UPDATE`, [drawId]);
         if (drawRes.rows.length === 0) throw new Error('Draw not found');
         
-        // 🔥 OWNER solo cancela sus sorteos
         if (req.ownerId && drawRes.rows[0].owner_id && drawRes.rows[0].owner_id !== req.ownerId) {
             throw new Error('No tienes permisos sobre este sorteo.');
         }
@@ -494,7 +492,6 @@ export const deleteDraw = async (req: AuthRequest, res: Response) => {
         
         const draw = drawRes.rows[0];
         
-        // 🔥 OWNER solo borra sus rifas
         if (req.ownerId && draw.owner_id && draw.owner_id !== req.ownerId) {
             throw new Error('No tienes permisos sobre esta rifa.');
         }

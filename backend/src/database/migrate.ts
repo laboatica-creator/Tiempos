@@ -122,19 +122,16 @@ export const runMigrations = async () => {
     await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS description TEXT`);
     await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS is_extraordinary BOOLEAN DEFAULT FALSE`);
     await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS price_per_number DECIMAL(12, 2) NULL`);
-    // 🔥 NUEVAS columnas para rifas con hasta 3 premios
     await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS prize_count INTEGER DEFAULT 1`);
     await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS prize_description_1 TEXT`);
     await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS prize_description_2 TEXT`);
     await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS prize_description_3 TEXT`);
     await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS winning_number_2 VARCHAR(2) NULL`);
     await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS winning_number_3 VARCHAR(2) NULL`);
-    // 🔥 Multi-tenant: owner_id en draws (para separar sorteos por dueño)
     await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS owner_id UUID NULL REFERENCES owners(id) ON DELETE SET NULL`);
     console.log('✅ [Migration] Table draws ensured');
 
     // 🧹 Limpieza: borrar sorteos viejos con horarios anteriores (NICA 12:00 y TICA 16:00)
-    // Solo borra los que NO tienen apuestas y son de hoy en adelante
     const cleanupNica = await client.query(`
       DELETE FROM draws
       WHERE lottery_type = 'NICA' AND draw_time = '12:00:00'
@@ -581,6 +578,24 @@ export const runMigrations = async () => {
     `);
     console.log('✅ [Migration] system_limits initial values ensured');
 
+    // 🔧 Fix: ampliar rangos de system_limits para permitir valores realistas
+    await client.query(`
+      UPDATE system_limits
+      SET value = '{"min": 1000, "max": 100000}'::jsonb, updated_at = NOW()
+      WHERE key = 'max_bet_per_number'
+    `);
+    await client.query(`
+      UPDATE system_limits
+      SET value = '{"min": 10000, "max": 5000000}'::jsonb, updated_at = NOW()
+      WHERE key = 'max_exposure_per_draw'
+    `);
+    await client.query(`
+      UPDATE system_limits
+      SET value = '{"min": 100, "max": 10000}'::jsonb, updated_at = NOW()
+      WHERE key = 'min_bet'
+    `);
+    console.log('✅ [Migration] system_limits rangos ampliados');
+
     // users.owner_id
     await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS owner_id UUID NULL REFERENCES owners(id) ON DELETE SET NULL`);
     console.log('✅ [Migration] users.owner_id column ensured');
@@ -635,7 +650,7 @@ export const runMigrations = async () => {
 
         await client.query(`UPDATE users SET owner_id = $1 WHERE owner_id IS NULL`, [ownerId]);
 
-        // 🔥 Backfill: todos los sorteos existentes (creados por el cron) pasan al owner default
+        // Backfill draws.owner_id al owner default (los sorteos del cron existentes)
         await client.query(`UPDATE draws SET owner_id = $1 WHERE owner_id IS NULL`, [ownerId]);
         console.log('✅ [Migration] draws.owner_id backfill (owner default)');
 

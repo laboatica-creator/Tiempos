@@ -126,18 +126,15 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS description TEXT`);
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS is_extraordinary BOOLEAN DEFAULT FALSE`);
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS price_per_number DECIMAL(12, 2) NULL`);
-        // 🔥 NUEVAS columnas para rifas con hasta 3 premios
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS prize_count INTEGER DEFAULT 1`);
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS prize_description_1 TEXT`);
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS prize_description_2 TEXT`);
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS prize_description_3 TEXT`);
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS winning_number_2 VARCHAR(2) NULL`);
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS winning_number_3 VARCHAR(2) NULL`);
-        // 🔥 Multi-tenant: owner_id en draws (para separar sorteos por dueño)
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS owner_id UUID NULL REFERENCES owners(id) ON DELETE SET NULL`);
         console.log('✅ [Migration] Table draws ensured');
         // 🧹 Limpieza: borrar sorteos viejos con horarios anteriores (NICA 12:00 y TICA 16:00)
-        // Solo borra los que NO tienen apuestas y son de hoy en adelante
         const cleanupNica = yield client.query(`
       DELETE FROM draws
       WHERE lottery_type = 'NICA' AND draw_time = '12:00:00'
@@ -555,6 +552,23 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
       ON CONFLICT (key) DO NOTHING
     `);
         console.log('✅ [Migration] system_limits initial values ensured');
+        // 🔧 Fix: ampliar rangos de system_limits para permitir valores realistas
+        yield client.query(`
+      UPDATE system_limits
+      SET value = '{"min": 1000, "max": 100000}'::jsonb, updated_at = NOW()
+      WHERE key = 'max_bet_per_number'
+    `);
+        yield client.query(`
+      UPDATE system_limits
+      SET value = '{"min": 10000, "max": 5000000}'::jsonb, updated_at = NOW()
+      WHERE key = 'max_exposure_per_draw'
+    `);
+        yield client.query(`
+      UPDATE system_limits
+      SET value = '{"min": 100, "max": 10000}'::jsonb, updated_at = NOW()
+      WHERE key = 'min_bet'
+    `);
+        console.log('✅ [Migration] system_limits rangos ampliados');
         // users.owner_id
         yield client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS owner_id UUID NULL REFERENCES owners(id) ON DELETE SET NULL`);
         console.log('✅ [Migration] users.owner_id column ensured');
@@ -602,7 +616,7 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
           ON CONFLICT (owner_id) DO NOTHING
         `, [ownerId]);
                 yield client.query(`UPDATE users SET owner_id = $1 WHERE owner_id IS NULL`, [ownerId]);
-                // 🔥 Backfill: todos los sorteos existentes (creados por el cron) pasan al owner default
+                // Backfill draws.owner_id al owner default (los sorteos del cron existentes)
                 yield client.query(`UPDATE draws SET owner_id = $1 WHERE owner_id IS NULL`, [ownerId]);
                 console.log('✅ [Migration] draws.owner_id backfill (owner default)');
                 // FASE 3.1: owner_id en 8 tablas
