@@ -24,20 +24,15 @@ const authenticateJWT = (req, res, next) => {
                 return res.status(403).json({ error: 'Token is not valid or has expired.' });
             }
             req.user = decoded;
-            // 🔥 Multi-tenant: resolver ownerId.
-            // 1. Si el JWT ya trae owner_id (tokens nuevos), usarlo directo.
             if (decoded && typeof decoded.owner_id !== 'undefined') {
                 req.ownerId = decoded.owner_id || null;
                 return next();
             }
-            // 2. Si no viene en el JWT (tokens viejos), consultar BD.
-            //    El ADMIN superadmin queda con ownerId = null (ve todo).
             try {
                 const { pool } = require('../index');
                 const userRes = yield pool.query('SELECT owner_id, role, is_master FROM users WHERE id = $1', [decoded.id]);
                 if (userRes.rows.length > 0) {
                     const u = userRes.rows[0];
-                    // Superadmin: ve todo => ownerId null
                     if (u.role === 'ADMIN' && u.is_master) {
                         req.ownerId = null;
                     }
@@ -51,7 +46,6 @@ const authenticateJWT = (req, res, next) => {
             }
             catch (e) {
                 console.error('[auth.middleware] Error resolviendo ownerId:', e);
-                // No bloqueamos la petición por esto; ownerId queda null.
                 req.ownerId = null;
             }
             next();
@@ -79,11 +73,14 @@ const requirePermission = (permission) => {
         if (!req.user) {
             return res.status(401).json({ error: 'No autenticado.' });
         }
-        // Master admin bypass
+        // Superadmin total
         if (req.user.is_master)
             return next();
-        // If it's a franchise or agent, we generally allow them to proceed to their designated routes
-        // This middleware is primarily to restrict SUB-ADMINS.
+        // OWNER: dueño de negocio -> puede usar TODAS las herramientas administrativas
+        // (sus datos se filtran por owner_id dentro de cada controller).
+        if (req.user.role === 'OWNER')
+            return next();
+        // Franchise / Agent: como antes
         if (req.user.role === 'FRANCHISE' || req.user.role === 'AGENT') {
             return next();
         }

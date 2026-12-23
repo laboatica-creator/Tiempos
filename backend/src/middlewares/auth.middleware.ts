@@ -12,10 +12,6 @@ export interface AuthRequest extends Request {
         agent_id?: string;
         owner_id?: string | null;
     };
-    // 🔥 Multi-tenant: ownerId se expone a nivel raíz para uso directo en controladores.
-    // - Superadmin (ADMIN con is_master o sin owner asignado) => ownerId = null (ve todo).
-    // - OWNER => ownerId = su owner id.
-    // - CUSTOMER / SELLER / AGENT => ownerId = owner de su usuario.
     ownerId?: string | null;
 }
 
@@ -32,15 +28,11 @@ export const authenticateJWT = (req: AuthRequest, res: Response, next: NextFunct
 
             req.user = decoded;
 
-            // 🔥 Multi-tenant: resolver ownerId.
-            // 1. Si el JWT ya trae owner_id (tokens nuevos), usarlo directo.
             if (decoded && typeof decoded.owner_id !== 'undefined') {
                 req.ownerId = decoded.owner_id || null;
                 return next();
             }
 
-            // 2. Si no viene en el JWT (tokens viejos), consultar BD.
-            //    El ADMIN superadmin queda con ownerId = null (ve todo).
             try {
                 const { pool } = require('../index');
                 const userRes = await pool.query(
@@ -51,7 +43,6 @@ export const authenticateJWT = (req: AuthRequest, res: Response, next: NextFunct
                 if (userRes.rows.length > 0) {
                     const u = userRes.rows[0];
 
-                    // Superadmin: ve todo => ownerId null
                     if (u.role === 'ADMIN' && u.is_master) {
                         req.ownerId = null;
                     } else {
@@ -62,7 +53,6 @@ export const authenticateJWT = (req: AuthRequest, res: Response, next: NextFunct
                 }
             } catch (e) {
                 console.error('[auth.middleware] Error resolviendo ownerId:', e);
-                // No bloqueamos la petición por esto; ownerId queda null.
                 req.ownerId = null;
             }
 
@@ -91,11 +81,14 @@ export const requirePermission = (permission: string) => {
             return res.status(401).json({ error: 'No autenticado.' });
         }
 
-        // Master admin bypass
+        // Superadmin total
         if (req.user.is_master) return next();
 
-        // If it's a franchise or agent, we generally allow them to proceed to their designated routes
-        // This middleware is primarily to restrict SUB-ADMINS.
+        // OWNER: dueño de negocio -> puede usar TODAS las herramientas administrativas
+        // (sus datos se filtran por owner_id dentro de cada controller).
+        if (req.user.role === 'OWNER') return next();
+
+        // Franchise / Agent: como antes
         if (req.user.role === 'FRANCHISE' || req.user.role === 'AGENT') {
             return next();
         }

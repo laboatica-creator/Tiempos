@@ -25,10 +25,13 @@ const isDrawOpenForBets = (drawTime: string, drawDate: string): boolean => {
 export const createDraw = async (req: AuthRequest, res: Response) => {
     const { lottery_type, draw_date, draw_time, min_bet, max_bet, max_exposure_limit, description, is_extraordinary, price_per_number, prize_count, prize_description_1, prize_description_2, prize_description_3 } = req.body;
     try {
+        // 🔥 Multi-tenant: guardar owner_id del creador (null para superadmin global)
+        const ownerId = req.ownerId ?? null;
+
         const result = await pool.query(
-            `INSERT INTO draws (lottery_type, draw_date, draw_time, min_bet, max_bet, max_exposure_limit, description, is_extraordinary, price_per_number, prize_count, prize_description_1, prize_description_2, prize_description_3) 
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
-            [lottery_type, draw_date, draw_time, min_bet || 100, max_bet || 20000, max_exposure_limit || 50000, description || null, is_extraordinary || false, price_per_number || null, prize_count || 1, prize_description_1 || null, prize_description_2 || null, prize_description_3 || null]
+            `INSERT INTO draws (lottery_type, draw_date, draw_time, min_bet, max_bet, max_exposure_limit, description, is_extraordinary, price_per_number, prize_count, prize_description_1, prize_description_2, prize_description_3, owner_id) 
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
+            [lottery_type, draw_date, draw_time, min_bet || 100, max_bet || 20000, max_exposure_limit || 50000, description || null, is_extraordinary || false, price_per_number || null, prize_count || 1, prize_description_1 || null, prize_description_2 || null, prize_description_3 || null, ownerId]
         );
         res.status(201).json(result.rows[0]);
     } catch (error) {
@@ -37,7 +40,7 @@ export const createDraw = async (req: AuthRequest, res: Response) => {
     }
 };
 
-export const getDraws = async (req: Request, res: Response) => {
+export const getDraws = async (req: AuthRequest, res: Response) => {
     try {
         const { date, status } = req.query;
         
@@ -47,8 +50,6 @@ export const getDraws = async (req: Request, res: Response) => {
             month: '2-digit',
             day: '2-digit'
         }).format(new Date());
-
-        console.log(`[DRAWS] Fecha hoy CR: ${today}`);
 
         let query = `
             SELECT 
@@ -71,11 +72,19 @@ export const getDraws = async (req: Request, res: Response) => {
                 d.prize_description_1,
                 d.prize_description_2,
                 d.prize_description_3,
+                d.owner_id,
                 (SELECT COALESCE(SUM(total_amount), 0) FROM bets WHERE draw_id = d.id AND status != 'CANCELLED' AND status != 'refunded') as total_sold
             FROM draws d 
             WHERE 1=1
         `;
         const params: any[] = [];
+
+        // 🔥 Multi-tenant: si es OWNER (o cualquier usuario con ownerId), filtrar por su owner_id.
+        // Superadmin (ownerId null) ve todo.
+        if (req.ownerId) {
+            params.push(req.ownerId);
+            query += ` AND d.owner_id = $${params.length}`;
+        }
 
         if (date) {
             params.push(date);
@@ -119,13 +128,16 @@ export const setWinningNumber = async (req: AuthRequest, res: Response) => {
             [drawId]
         );
         
-        if (drawRes.rows.length === 0) {
-            throw new Error('Sorteo no encontrado.');
+        if (drawRes.rows.length === 0) throw new Error('Sorteo no encontrado.');
+        const draw = drawRes.rows[0];
+
+        // 🔥 Seguridad: OWNER solo puede modificar sorteos de SU owner_id
+        if (req.ownerId && draw.owner_id && draw.owner_id !== req.ownerId) {
+            throw new Error('No tienes permisos sobre este sorteo.');
         }
         
-        const draw = drawRes.rows[0];
         const isExtra = draw.is_extraordinary === true;
-        
+
         if (isExtra && draw.prize_count && draw.prize_count > 1) {
             if (!winning_number || (draw.prize_count >= 2 && !winning_number_2) || (draw.prize_count >= 3 && !winning_number_3)) {
                 return res.status(400).json({ error: `Esta rifa tiene ${draw.prize_count} premios. Debe ingresar todos los números ganadores.` });
@@ -141,17 +153,17 @@ export const setWinningNumber = async (req: AuthRequest, res: Response) => {
         
         if (necesitaPassword) {
             const adminCheck = await client.query(
-                `SELECT password_hash FROM users WHERE id = $1 AND role = 'ADMIN'`,
-                [userId]
+                `SELECT password_hash FROM users WHERE id = $1 AND role = ANY($2::text[])`,
+                [userId, ['ADMIN', 'OWNER']]
             );
             
             if (adminCheck.rows.length === 0) {
-                return res.status(403).json({ error: 'No autorizado. Solo administradores.' });
+                return res.status(403).json({ error: 'No autorizado.' });
             }
             
             const isValidPassword = await bcrypt.compare(admin_password, adminCheck.rows[0].password_hash);
             if (!isValidPassword) {
-                return res.status(403).json({ error: 'Contraseña de administrador incorrecta.' });
+                return res.status(403).json({ error: 'Contraseña incorrecta.' });
             }
         }
         
@@ -256,8 +268,6 @@ export const setWinningNumber = async (req: AuthRequest, res: Response) => {
         }
         
         if (isCorrection) {
-            console.log(`🔄 Revirtiendo premios del número anterior: ${draw.winning_number}`);
-            
             const previousWinners = await client.query(
                 `SELECT bi.*, b.user_id, w.id as winning_id, w.amount as prize_amount
                  FROM bet_items bi
@@ -292,8 +302,6 @@ export const setWinningNumber = async (req: AuthRequest, res: Response) => {
                  VALUES ($1, $2, $3, $4, $5)`,
                 [drawId, draw.winning_number, winning_number, userId, reason || 'Corrección manual']
             );
-            
-            console.log(`✅ Revertidos ${previousWinners.rows.length} premios anteriores`);
         }
         
         await client.query(
@@ -390,25 +398,31 @@ export const cancelDraw = async (req: AuthRequest, res: Response) => {
     const client = await pool.connect();
     try {
         if (!admin_password || typeof admin_password !== 'string') {
-            return res.status(400).json({ error: 'Se requiere la contraseña del administrador.' });
+            return res.status(400).json({ error: 'Se requiere la contraseña.' });
         }
 
         const adminCheck = await client.query(
-            `SELECT password_hash FROM users WHERE id = $1 AND role = 'ADMIN'`,
-            [userId]
+            `SELECT password_hash FROM users WHERE id = $1 AND role = ANY($2::text[])`,
+            [userId, ['ADMIN', 'OWNER']]
         );
         if (adminCheck.rows.length === 0) {
-            return res.status(403).json({ error: 'No autorizado. Solo administradores.' });
+            return res.status(403).json({ error: 'No autorizado.' });
         }
         const isValidPassword = await bcrypt.compare(admin_password, adminCheck.rows[0].password_hash);
         if (!isValidPassword) {
-            return res.status(403).json({ error: 'Contraseña de administrador incorrecta.' });
+            return res.status(403).json({ error: 'Contraseña incorrecta.' });
         }
 
         await client.query('BEGIN');
 
-        const drawRes = await client.query(`SELECT status FROM draws WHERE id = $1 FOR UPDATE`, [drawId]);
+        const drawRes = await client.query(`SELECT status, owner_id FROM draws WHERE id = $1 FOR UPDATE`, [drawId]);
         if (drawRes.rows.length === 0) throw new Error('Draw not found');
+        
+        // 🔥 OWNER solo cancela sus sorteos
+        if (req.ownerId && drawRes.rows[0].owner_id && drawRes.rows[0].owner_id !== req.ownerId) {
+            throw new Error('No tienes permisos sobre este sorteo.');
+        }
+        
         if (drawRes.rows[0].status === 'FINISHED') throw new Error('Cannot cancel a finished draw');
         if (drawRes.rows[0].status === 'CANCELLED') throw new Error('El sorteo ya está cancelado');
 
@@ -448,7 +462,6 @@ export const cancelDraw = async (req: AuthRequest, res: Response) => {
     }
 };
 
-// 🆕 Borrar rifa cancelada definitivamente (solo rifas extraordinarias canceladas)
 export const deleteDraw = async (req: AuthRequest, res: Response) => {
     const { drawId } = req.params;
     const { admin_password } = req.body;
@@ -456,49 +469,48 @@ export const deleteDraw = async (req: AuthRequest, res: Response) => {
     const client = await pool.connect();
     try {
         if (!admin_password || typeof admin_password !== 'string') {
-            return res.status(400).json({ error: 'Se requiere la contraseña del administrador.' });
+            return res.status(400).json({ error: 'Se requiere la contraseña.' });
         }
 
         const adminCheck = await client.query(
-            `SELECT password_hash FROM users WHERE id = $1 AND role = 'ADMIN'`,
-            [userId]
+            `SELECT password_hash FROM users WHERE id = $1 AND role = ANY($2::text[])`,
+            [userId, ['ADMIN', 'OWNER']]
         );
         if (adminCheck.rows.length === 0) {
-            return res.status(403).json({ error: 'No autorizado. Solo administradores.' });
+            return res.status(403).json({ error: 'No autorizado.' });
         }
         const isValidPassword = await bcrypt.compare(admin_password, adminCheck.rows[0].password_hash);
         if (!isValidPassword) {
-            return res.status(403).json({ error: 'Contraseña de administrador incorrecta.' });
+            return res.status(403).json({ error: 'Contraseña incorrecta.' });
         }
 
         await client.query('BEGIN');
 
         const drawRes = await client.query(
-            `SELECT id, status, is_extraordinary, description FROM draws WHERE id = $1 FOR UPDATE`,
+            `SELECT id, status, is_extraordinary, description, owner_id FROM draws WHERE id = $1 FOR UPDATE`,
             [drawId]
         );
         if (drawRes.rows.length === 0) throw new Error('Rifa no encontrada');
         
         const draw = drawRes.rows[0];
+        
+        // 🔥 OWNER solo borra sus rifas
+        if (req.ownerId && draw.owner_id && draw.owner_id !== req.ownerId) {
+            throw new Error('No tienes permisos sobre esta rifa.');
+        }
+        
         if (!draw.is_extraordinary) throw new Error('Solo se pueden borrar rifas extraordinarias');
         if (draw.status !== 'CANCELLED') throw new Error('Solo se pueden borrar rifas CANCELADAS');
 
-        // Borrar bet_items de las apuestas de esta rifa
         await client.query(
             `DELETE FROM bet_items WHERE bet_id IN (SELECT id FROM bets WHERE draw_id = $1)`,
             [drawId]
         );
-
-        // Borrar bets
         await client.query(`DELETE FROM bets WHERE draw_id = $1`, [drawId]);
-
-        // Borrar notificaciones de rifa (si las hubiera)
         await client.query(
             `DELETE FROM notifications WHERE type = 'RIFA_WIN' AND message LIKE $1`,
             [`%${draw.description || 'Rifa'}%`]
         );
-
-        // Borrar la rifa
         await client.query(`DELETE FROM draws WHERE id = $1`, [drawId]);
 
         await client.query('COMMIT');
@@ -515,24 +527,16 @@ export const deleteDraw = async (req: AuthRequest, res: Response) => {
 export const getSuggestedResults = async (req: AuthRequest, res: Response) => {
     try {
         const { drawId } = req.query;
-        
-        if (!drawId) {
-            return res.json({ number: null, message: 'Se requiere drawId' });
-        }
+        if (!drawId) return res.json({ number: null, message: 'Se requiere drawId' });
         
         const draw = await pool.query(
             `SELECT lottery_type, draw_time, draw_date FROM draws WHERE id = $1`,
             [drawId]
         );
-        
-        if (draw.rows.length === 0) {
-            return res.json({ number: null, message: 'Sorteo no encontrado' });
-        }
+        if (draw.rows.length === 0) return res.json({ number: null, message: 'Sorteo no encontrado' });
         
         const { lottery_type, draw_time, draw_date } = draw.rows[0];
-        
         const result = await ScraperService.getSuggestedResults(draw_time, draw_date, lottery_type);
-        
         res.json(result);
     } catch (error) {
         console.error('[SUGGESTIONS] Error:', error);
@@ -552,19 +556,15 @@ export const liquidateDraw = async (req: AuthRequest, res: Response) => {
             [draw_id]
         );
         
-        if (drawRes.rows.length === 0) {
-            throw new Error('Sorteo no encontrado');
-        }
-        
+        if (drawRes.rows.length === 0) throw new Error('Sorteo no encontrado');
         const draw = drawRes.rows[0];
-        
-        if (!draw.winning_number) {
-            throw new Error('El sorteo no tiene número ganador');
+
+        if (req.ownerId && draw.owner_id && draw.owner_id !== req.ownerId) {
+            throw new Error('No tienes permisos sobre este sorteo.');
         }
         
-        if (draw.is_settled) {
-            throw new Error('El sorteo ya fue liquidado');
-        }
+        if (!draw.winning_number) throw new Error('El sorteo no tiene número ganador');
+        if (draw.is_settled) throw new Error('El sorteo ya fue liquidado');
         
         await client.query(
             `UPDATE draws SET is_settled = true, settled_at = NOW(), updated_at = NOW() WHERE id = $1`,
@@ -572,9 +572,7 @@ export const liquidateDraw = async (req: AuthRequest, res: Response) => {
         );
         
         await client.query('COMMIT');
-        
         res.json({ message: 'Sorteo liquidado correctamente' });
-        
     } catch (error: any) {
         await client.query('ROLLBACK');
         console.error('Error liquidating draw:', error);

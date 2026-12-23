@@ -29,7 +29,6 @@ import { exportDatabase, importDatabase } from '../controllers/backup.controller
 import { authenticateJWT, requireRole, requirePermission } from '../middlewares/auth.middleware';
 import { setWinningNumber, cancelDraw, getSuggestedResults, liquidateDraw } from '../controllers/draw.controller';
 
-// Controladores de vendedores unificados
 import { 
     getSellers,
     getSellerDetail,
@@ -40,66 +39,68 @@ import {
 
 const router = Router();
 
-router.get('/stats', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), getDashboardStats);
-router.get('/stats/report', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), getSalesReport);
-router.get('/transactions', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), getRecentTransactions);
-router.get('/exposure/:lotteryType', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), getRiskExposure);
+// 🔥 Roles operativos: ADMIN (superadmin), OWNER (dueño), FRANCHISE
+const OPERATIONAL_ROLES = ['ADMIN', 'OWNER', 'FRANCHISE'];
 
-// ==================== REPORTES (admin.reports.ts) ====================
-router.get('/reports/dashboard', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), getDashboardReport);
-router.get('/reports/sales', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), getSalesReportV2);
-router.get('/reports/players', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), getPlayersReport);
-router.get('/reports/sinpe', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), getSinpeDepositsReport);
-router.get('/reports/withdrawals', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), getWithdrawalsReport);
-router.get('/reports/winners', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), getWinnersReport);
+// ==================== STATS / REPORTS ====================
+router.get('/stats', authenticateJWT, requireRole(OPERATIONAL_ROLES), getDashboardStats);
+router.get('/stats/report', authenticateJWT, requireRole(OPERATIONAL_ROLES), getSalesReport);
+router.get('/transactions', authenticateJWT, requireRole(OPERATIONAL_ROLES), getRecentTransactions);
+router.get('/exposure/:lotteryType', authenticateJWT, requireRole(OPERATIONAL_ROLES), getRiskExposure);
 
+router.get('/reports/dashboard', authenticateJWT, requireRole(OPERATIONAL_ROLES), getDashboardReport);
+router.get('/reports/sales', authenticateJWT, requireRole(OPERATIONAL_ROLES), getSalesReportV2);
+router.get('/reports/players', authenticateJWT, requireRole(OPERATIONAL_ROLES), getPlayersReport);
+router.get('/reports/sinpe', authenticateJWT, requireRole(OPERATIONAL_ROLES), getSinpeDepositsReport);
+router.get('/reports/withdrawals', authenticateJWT, requireRole(OPERATIONAL_ROLES), getWithdrawalsReport);
+router.get('/reports/winners', authenticateJWT, requireRole(OPERATIONAL_ROLES), getWinnersReport);
+
+// ==================== USERS ====================
 router.get('/users', authenticateJWT, requirePermission('players'), getAllPlayers);
 router.put('/users/:id', authenticateJWT, requirePermission('players'), updatePlayer);
 router.delete('/users/:id', authenticateJWT, requirePermission('players'), deletePlayer);
 router.put('/promote-franchise/:id', authenticateJWT, requireRole(['ADMIN']), promoteToFranchise);
 
-// Deposits/Recharges
+// ==================== DEPOSITS / WITHDRAWALS / WALLETS ====================
 router.get('/deposits', authenticateJWT, requirePermission('recharges'), getPendingRecharges);
 router.post('/deposits/:rechargeId/approve', authenticateJWT, requirePermission('recharges'), approveRecharge);
 router.post('/deposits/:rechargeId/reject', authenticateJWT, requirePermission('recharges'), rejectRecharge);
 
-// Withdrawals
 router.get('/withdrawals', authenticateJWT, requirePermission('recharges'), getPendingWithdrawals);
 router.post('/withdrawals/:withdrawalId/process', authenticateJWT, requirePermission('recharges'), approveWithdrawal);
 
-// Wallets
 router.post('/wallets/adjust', authenticateJWT, requirePermission('recharges'), adjustWalletBalance);
 
-// Settings
-router.get('/settings', authenticateJWT, getSystemSettings);
+// ==================== SETTINGS ====================
+// Lectura: ADMIN / OWNER / FRANCHISE. Escritura: solo ADMIN (los OWNER editan su config en /owner).
+router.get('/settings', authenticateJWT, requireRole(OPERATIONAL_ROLES), getSystemSettings);
 router.post('/settings', authenticateJWT, requireRole(['ADMIN']), updateSystemSettings);
 
-// Admin-only franchise management
+// ==================== FRANCHISES (solo ADMIN) ====================
 router.get('/franchises', authenticateJWT, requireRole(['ADMIN']), getAllFranchises);
 router.delete('/franchises/:id', authenticateJWT, requireRole(['ADMIN']), deleteFranchise);
 
-// Admin User Management (Master Admin only)
+// ==================== ADMINS (solo ADMIN) ====================
 router.get('/admins', authenticateJWT, requireRole(['ADMIN']), getAdmins);
 router.post('/admins', authenticateJWT, requireRole(['ADMIN']), createAdmin);
 router.put('/admins/:id', authenticateJWT, requireRole(['ADMIN']), updateAdminPermissions);
 
-// Database Backup & Restore
+// ==================== BACKUP (solo ADMIN) ====================
 router.post('/backup/export', authenticateJWT, requireRole(['ADMIN']), exportDatabase);
 router.post('/backup/import', authenticateJWT, requireRole(['ADMIN']), importDatabase);
 
-// ========== RUTAS DE SORTEOS ==========
+// ==================== SORTEOS ====================
 router.post('/draws/set-winner/:drawId', authenticateJWT, requirePermission('draws'), setWinningNumber);
 router.post('/draws/cancel/:drawId', authenticateJWT, requirePermission('draws'), cancelDraw);
 router.post('/draws/liquidate', authenticateJWT, requirePermission('draws'), liquidateDraw);
 router.get('/draws/suggested-results', authenticateJWT, requirePermission('draws'), getSuggestedResults);
 
-// ==================== RUTAS DE VENDEDORES (SINCRONIZADAS) ====================
-router.get('/sellers', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), getSellers);
-router.get('/sellers/:id/detail', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), getSellerDetail);
-router.post('/sellers/:id/toggle-status', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), toggleSellerStatus);
+// ==================== SELLERS ====================
+router.get('/sellers', authenticateJWT, requireRole(OPERATIONAL_ROLES), getSellers);
+router.get('/sellers/:id/detail', authenticateJWT, requireRole(OPERATIONAL_ROLES), getSellerDetail);
+router.post('/sellers/:id/toggle-status', authenticateJWT, requireRole(OPERATIONAL_ROLES), toggleSellerStatus);
 
-// ==================== RUTAS DE LIQUIDACIONES Y PAGOS ====================
-router.post('/sellers/liquidate', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), liquidatePeriod);
-router.post('/sellers/pay-prize/:betId', authenticateJWT, requireRole(['ADMIN', 'FRANCHISE']), payPrize);
+router.post('/sellers/liquidate', authenticateJWT, requireRole(OPERATIONAL_ROLES), liquidatePeriod);
+router.post('/sellers/pay-prize/:betId', authenticateJWT, requireRole(OPERATIONAL_ROLES), payPrize);
 
 export default router;
