@@ -30,7 +30,22 @@ export default function AdminDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // 🔥 Rol del usuario actual (para separar OWNER vs ADMIN)
+  const [userRole, setUserRole] = useState<string | null>(null);
+  const [userName, setUserName] = useState<string>('');
+
   useEffect(() => {
+    // Leer usuario de sessionStorage
+    try {
+      const raw = sessionStorage.getItem('user');
+      if (raw) {
+        const u = JSON.parse(raw);
+        setUserRole(u.role || null);
+        setUserName(u.full_name || u.name || '');
+      }
+    } catch (e) {
+      console.error('Error parseando user:', e);
+    }
     fetchData();
   }, []);
 
@@ -81,17 +96,46 @@ export default function AdminDashboardPage() {
     { label: 'Retiros Pendientes', value: stats.pendingWithdrawals, icon: '💸', color: 'from-orange-500 to-orange-700', link: '/admin/withdrawals', alert: stats.pendingWithdrawals > 0, extraText: `| ₡${stats.approvedWithdrawalsTotal.toLocaleString()}` }
   ];
 
-  // 🔥 QUICK ACTIONS MODIFICADO: agregados "Gestión de Dueños" y "Comisiones"
-  const quickActions = [
-    { label: '🏢 Gestión de Dueños', path: '/admin/owners', icon: '🏢', desc: 'Crear, bloquear y supervisar dueños' },
-    { label: '💰 Comisiones', path: '/admin/commissions', icon: '💰', desc: 'Estado de cuenta y facturación por dueño' },
-    { label: '🏪 Gestión de Vendedores', path: '/admin/sellers', icon: '🏪', desc: 'Supervisar ventas y rendimiento' },
-    { label: 'Sorteos y Resultados', path: '/admin/results', icon: '🎰', desc: 'Definir ganadores y controlar ventas' },
-    { label: 'Verificar Depósitos', path: '/admin/recharges', icon: '💳', desc: 'Aprobar recargas SINPE' },
-    { label: 'Procesar Retiros', path: '/admin/withdrawals', icon: '💵', desc: 'Transferir dinero a ganadores' },
-    { label: 'Reportes Detallados', path: '/admin/reports', icon: '📝', desc: 'Auditoría y estados financieros' },
-    { label: 'Configuración', path: '/admin/settings', icon: '⚙️', desc: 'Límites, horarios y sistema' }
+  const isAdmin = userRole === 'ADMIN';
+  const isOwner = userRole === 'OWNER';
+
+  // 🔥 QUICK ACTIONS: para OWNER se ocultan las herramientas exclusivas de ADMIN
+  const allQuickActions = [
+    { label: '🏢 Gestión de Dueños', path: '/admin/owners', icon: '🏢', desc: 'Crear, bloquear y supervisar dueños', adminOnly: true },
+    { label: '💰 Comisiones', path: '/admin/commissions', icon: '💰', desc: 'Estado de cuenta y facturación por dueño', adminOnly: true },
+    { label: '🏪 Gestión de Vendedores', path: '/admin/sellers', icon: '🏪', desc: 'Supervisar ventas y rendimiento', adminOnly: false },
+    { label: 'Sorteos y Resultados', path: '/admin/results', icon: '🎰', desc: 'Definir ganadores y controlar ventas', adminOnly: false },
+    { label: 'Verificar Depósitos', path: '/admin/recharges', icon: '💳', desc: 'Aprobar recargas SINPE', adminOnly: false },
+    { label: 'Procesar Retiros', path: '/admin/withdrawals', icon: '💵', desc: 'Transferir dinero a ganadores', adminOnly: false },
+    { label: 'Reportes Detallados', path: '/admin/reports', icon: '📝', desc: 'Auditoría y estados financieros', adminOnly: false },
+    { label: 'Configuración', path: '/admin/settings', icon: '⚙️', desc: 'Límites, horarios y sistema', adminOnly: false }
   ];
+
+  // Filtrar según rol: los OWNER no ven las opciones adminOnly
+  const quickActions = allQuickActions.filter(a => {
+    if (isOwner && a.adminOnly) return false;
+    return true;
+  });
+
+  // Si es OWNER, agregar al inicio un botón para volver a su Panel del Dueño
+  const finalQuickActions = isOwner
+    ? [
+        { label: '🎛️ Panel del Dueño', path: '/owner', icon: '🎛️', desc: 'Perfil, configuración, facturas y límites', adminOnly: false },
+        ...quickActions
+      ]
+    : quickActions;
+
+  const headerSubtitle = isAdmin
+    ? 'Gestión General del Sistema'
+    : isOwner
+      ? 'Panel de Dueño'
+      : 'Panel de Administración';
+
+  const headerTitle = isAdmin
+    ? 'Centro de Control'
+    : isOwner
+      ? 'Panel del Dueño'
+      : 'Administración';
 
   return (
     <main className="min-h-screen bg-[#0f172a] p-4 lg:p-8 space-y-8 pb-32">
@@ -100,8 +144,10 @@ export default function AdminDashboardPage() {
           <Logo size="text-4xl" showSub={false} />
           <div className="h-10 w-[1px] bg-white/10 hidden md:block"></div>
           <div>
-            <h1 className="text-xl font-black uppercase tracking-tighter italic text-emerald-500">Centro de Control</h1>
-            <p className="text-gray-500 text-[10px] font-black uppercase tracking-widest">Gestión General del Sistema</p>
+            <h1 className="text-xl font-black uppercase tracking-tighter italic text-emerald-500">{headerTitle}</h1>
+            <p className="text-gray-500 text-[10px] font-black uppercase tracking-widest">
+              {headerSubtitle}{userName ? ` · ${userName}` : ''}
+            </p>
           </div>
         </div>
         <button 
@@ -149,7 +195,7 @@ export default function AdminDashboardPage() {
         <section className="lg:col-span-8 space-y-6">
             <h2 className="text-white font-black uppercase text-xs tracking-widest ml-1">Atajos de Administración</h2>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {quickActions.map((action, i) => (
+                {finalQuickActions.map((action, i) => (
                     <Link key={i} href={action.path} className="flex items-center gap-5 p-5 bg-white/5 border border-white/5 rounded-3xl hover:bg-white/10 transition-all group active:scale-[0.98]">
                         <div className="w-14 h-14 bg-[#1e293b] rounded-2xl flex items-center justify-center text-3xl group-hover:scale-110 transition-transform shadow-xl">
                             {action.icon}
