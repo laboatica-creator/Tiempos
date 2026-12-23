@@ -278,7 +278,6 @@ export default function AdminResultsPage() {
         setShowDeleteModal(true);
     };
 
-    // 🆕 CORREGIDO: api.post en vez de api.delete (api.delete no acepta body)
     const handleDeleteDraw = async () => {
         if (!deleteDrawTarget) return;
         if (!deletePassword) {
@@ -618,8 +617,9 @@ export default function AdminResultsPage() {
         groupedDraws[k].sort((a, b) => a.draw_time.localeCompare(b.draw_time));
     });
 
+    // 🔥 RIFAS: solo las de hoy en adelante (desaparecen al día siguiente del sorteo)
     const todasLasRifas = allDraws
-        .filter(d => d.is_extraordinary)
+        .filter(d => d.is_extraordinary && d.draw_date >= today)
         .sort((a, b) => (a.draw_date + a.draw_time).localeCompare(b.draw_date + b.draw_time));
 
     return (
@@ -666,7 +666,7 @@ export default function AdminResultsPage() {
 
                             {todasLasRifas.length === 0 ? (
                                 <div className="py-8 text-center">
-                                    <p className="text-gray-400 text-sm">No hay rifas creadas. Crea la primera con el botón de arriba.</p>
+                                    <p className="text-gray-400 text-sm">No hay rifas activas. Crea una con el botón de arriba.</p>
                                 </div>
                             ) : (
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
