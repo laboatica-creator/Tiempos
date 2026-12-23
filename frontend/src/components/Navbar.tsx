@@ -46,6 +46,7 @@ const Navbar = () => {
     };
 
     const isAdminPath = pathname?.startsWith('/admin');
+    const isOwnerPath = pathname?.startsWith('/owner');
     const isAuthPath = pathname === '/login' || pathname === '/register' || pathname === '/forgot-password' || pathname === '/reset-password';
     const hasToken = isMounted && !!sessionStorage.getItem('token');
 
@@ -53,7 +54,8 @@ const Navbar = () => {
 
     let navItems = [];
 
-    if (isAdminPath) {
+    // 🔥 ADMIN: barra de administración completa (con Gestión de Dueños y Comisiones)
+    if (isAdminPath && userRole === 'ADMIN') {
         const perms = user?.permissions || [];
         const isMaster = user?.is_master;
 
@@ -66,7 +68,30 @@ const Navbar = () => {
             { name: 'Promociones', path: '/admin/promotions', icon: '🎁', show: isMaster || perms.includes('promotions') },
             { name: 'Salir', path: '/login', icon: '🔚', onClick: handleLogout, show: true },
         ].filter(i => i.show);
-    } else {
+    }
+    // 🔥 OWNER: barra de administración de SU negocio + botón Panel del Dueño
+    else if ((isAdminPath || isOwnerPath) && userRole === 'OWNER') {
+        navItems = [
+            { name: 'Panel Dueño', path: '/owner', icon: '🏢' },
+            { name: 'Admin', path: '/admin', icon: '📊' },
+            { name: 'Sorteos', path: '/admin/results', icon: '🎰' },
+            { name: 'Recargas', path: '/admin/recharges', icon: '💰' },
+            { name: 'Anuncios', path: '/admin/announcements', icon: '📢' },
+            { name: 'Promociones', path: '/admin/promotions', icon: '🎁' },
+            { name: 'Salir', path: '/login', icon: '🔚', onClick: handleLogout },
+        ];
+    }
+    // 🔥 FRANCHISE en /admin
+    else if (isAdminPath && userRole === 'FRANCHISE') {
+        navItems = [
+            { name: 'Panel', path: '/admin', icon: '📊' },
+            { name: 'Sorteos', path: '/admin/results', icon: '🎰' },
+            { name: 'Recargas', path: '/admin/recharges', icon: '💰' },
+            { name: 'Salir', path: '/login', icon: '🔚', onClick: handleLogout },
+        ];
+    }
+    // 🔥 JUGADOR (CUSTOMER) en el resto de pantallas
+    else {
         navItems = [
             { name: 'Apostar', path: '/betting', icon: '🎰' },
             { name: 'Historial', path: '/my-bets', icon: '🎟️' },
@@ -77,6 +102,9 @@ const Navbar = () => {
         
         if (userRole === 'ADMIN' || userRole === 'FRANCHISE') {
             navItems = [{ name: 'Admin', path: '/admin', icon: '⚙️' }, ...navItems];
+        }
+        if (userRole === 'OWNER') {
+            navItems = [{ name: 'Panel Dueño', path: '/owner', icon: '🏢' }, ...navItems];
         }
     }
 
@@ -107,7 +135,7 @@ const Navbar = () => {
                 </div>
             </nav>
 
-            {/* Mobile Bottom Navigation (Native App Style) */}
+            {/* Mobile Bottom Navigation */}
             <div className="lg:hidden fixed bottom-0 left-0 right-0 z-[100] bg-[#1e293b]/95 backdrop-blur-2xl border-t border-white/10 safe-bottom pb-env">
                 <div className="max-w-md mx-auto flex justify-between items-center px-4 py-3">
                     {navItems.map((item: any) => {
@@ -130,7 +158,7 @@ const Navbar = () => {
                 </div>
             </div>
 
-            {/* Mobile Top Header (Just for Logo/Status) */}
+            {/* Mobile Top Header */}
             <div className="lg:hidden fixed top-0 left-0 right-0 z-[90] bg-[#0f172a]/80 backdrop-blur-md px-6 py-4 flex justify-between items-center border-b border-white/5 shadow-xl">
                 <Logo size="text-xl" />
                 <div className="flex items-center gap-3">
@@ -143,7 +171,6 @@ const Navbar = () => {
                 </div>
             </div>
 
-            {/* Content Spacer for Mobile Header */}
             <div className="lg:hidden h-16" />
         </>
     );
