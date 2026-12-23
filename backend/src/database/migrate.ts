@@ -122,6 +122,13 @@ export const runMigrations = async () => {
     await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS description TEXT`);
     await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS is_extraordinary BOOLEAN DEFAULT FALSE`);
     await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS price_per_number DECIMAL(12, 2) NULL`);
+    // 🔥 NUEVAS columnas para rifas con hasta 3 premios
+    await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS prize_count INTEGER DEFAULT 1`);
+    await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS prize_description_1 TEXT`);
+    await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS prize_description_2 TEXT`);
+    await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS prize_description_3 TEXT`);
+    await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS winning_number_2 VARCHAR(2) NULL`);
+    await client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS winning_number_3 VARCHAR(2) NULL`);
     console.log('✅ [Migration] Table draws ensured');
 
     // BETS

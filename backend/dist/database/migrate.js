@@ -126,6 +126,13 @@ const runMigrations = () => __awaiter(void 0, void 0, void 0, function* () {
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS description TEXT`);
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS is_extraordinary BOOLEAN DEFAULT FALSE`);
         yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS price_per_number DECIMAL(12, 2) NULL`);
+        // 🔥 NUEVAS columnas para rifas con hasta 3 premios
+        yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS prize_count INTEGER DEFAULT 1`);
+        yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS prize_description_1 TEXT`);
+        yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS prize_description_2 TEXT`);
+        yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS prize_description_3 TEXT`);
+        yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS winning_number_2 VARCHAR(2) NULL`);
+        yield client.query(`ALTER TABLE draws ADD COLUMN IF NOT EXISTS winning_number_3 VARCHAR(2) NULL`);
         console.log('✅ [Migration] Table draws ensured');
         // BETS
         yield client.query(`
