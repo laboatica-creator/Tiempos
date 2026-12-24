@@ -411,7 +411,7 @@ export default function AdminResultsPage() {
         }
     };
 
-    const DrawCard = ({ draw }: { draw: Draw }) => {
+    const renderDrawCard = (draw: Draw) => {
         const isExpanded = selectedDrawId === draw.id;
         const hasWinner = draw.winning_number !== null;
         const isSettled = draw.is_settled;
@@ -423,7 +423,8 @@ export default function AdminResultsPage() {
         const canDelete = isCancelled && isExtra;
 
         return (
-            <div 
+            <div
+                key={draw.id}
                 className={`border rounded-xl p-2.5 transition-all relative overflow-hidden ${
                     isCancelled
                         ? 'bg-red-500/5 border-red-500/30'
@@ -700,7 +701,7 @@ export default function AdminResultsPage() {
                                 </div>
                             ) : (
                                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2">
-                                    {todasLasRifas.map(draw => <DrawCard key={draw.id} draw={draw} />)}
+                                    {todasLasRifas.map(draw => renderDrawCard(draw))}
                                 </div>
                             )}
                         </div>
@@ -762,7 +763,7 @@ export default function AdminResultsPage() {
                                             <p className="text-gray-400 text-xs">No hay sorteos {meta.label}</p>
                                         </div>
                                     ) : (
-                                        list.map(draw => <DrawCard key={draw.id} draw={draw} />)
+                                        list.map(draw => renderDrawCard(draw))
                                     )}
                                 </div>
                             </div>
