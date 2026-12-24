@@ -30,12 +30,10 @@ export default function AdminDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // 🔥 Rol del usuario actual (para separar OWNER vs ADMIN)
   const [userRole, setUserRole] = useState<string | null>(null);
   const [userName, setUserName] = useState<string>('');
 
   useEffect(() => {
-    // Leer usuario de sessionStorage
     try {
       const raw = sessionStorage.getItem('user');
       if (raw) {
@@ -99,7 +97,6 @@ export default function AdminDashboardPage() {
   const isAdmin = userRole === 'ADMIN';
   const isOwner = userRole === 'OWNER';
 
-  // 🔥 QUICK ACTIONS: para OWNER se ocultan las herramientas exclusivas de ADMIN
   const allQuickActions = [
     { label: '🏢 Gestión de Dueños', path: '/admin/owners', icon: '🏢', desc: 'Crear, bloquear y supervisar dueños', adminOnly: true },
     { label: '💰 Comisiones', path: '/admin/commissions', icon: '💰', desc: 'Estado de cuenta y facturación por dueño', adminOnly: true },
@@ -108,16 +105,15 @@ export default function AdminDashboardPage() {
     { label: 'Verificar Depósitos', path: '/admin/recharges', icon: '💳', desc: 'Aprobar recargas SINPE', adminOnly: false },
     { label: 'Procesar Retiros', path: '/admin/withdrawals', icon: '💵', desc: 'Transferir dinero a ganadores', adminOnly: false },
     { label: 'Reportes Detallados', path: '/admin/reports', icon: '📝', desc: 'Auditoría y estados financieros', adminOnly: false },
-    { label: 'Configuración', path: '/admin/settings', icon: '⚙️', desc: 'Límites, horarios y sistema', adminOnly: false }
+    // 🔥 Configuración SOLO ADMIN (no OWNER)
+    { label: 'Configuración', path: '/admin/settings', icon: '⚙️', desc: 'Límites, horarios y sistema', adminOnly: true }
   ];
 
-  // Filtrar según rol: los OWNER no ven las opciones adminOnly
   const quickActions = allQuickActions.filter(a => {
     if (isOwner && a.adminOnly) return false;
     return true;
   });
 
-  // Si es OWNER, agregar al inicio un botón para volver a su Panel del Dueño
   const finalQuickActions = isOwner
     ? [
         { label: '🎛️ Panel del Dueño', path: '/owner', icon: '🎛️', desc: 'Perfil, configuración, facturas y límites', adminOnly: false },
