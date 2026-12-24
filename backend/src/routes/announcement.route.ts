@@ -10,11 +10,13 @@ import {
 
 const router = Router();
 
+// Público (jugadores ven el anuncio activo)
 router.get('/active', getActiveAnnouncement);
 
-router.get('/', authenticateJWT, requireRole(['ADMIN']), getAllAnnouncements);
-router.post('/', authenticateJWT, requireRole(['ADMIN']), createAnnouncement);
-router.put('/:id', authenticateJWT, requireRole(['ADMIN']), updateAnnouncement);
-router.delete('/:id', authenticateJWT, requireRole(['ADMIN']), deleteAnnouncement);
+// 🔥 ADMIN y OWNER pueden gestionar anuncios
+router.get('/', authenticateJWT, requireRole(['ADMIN', 'OWNER']), getAllAnnouncements);
+router.post('/', authenticateJWT, requireRole(['ADMIN', 'OWNER']), createAnnouncement);
+router.put('/:id', authenticateJWT, requireRole(['ADMIN', 'OWNER']), updateAnnouncement);
+router.delete('/:id', authenticateJWT, requireRole(['ADMIN', 'OWNER']), deleteAnnouncement);
 
 export default router;

@@ -13,7 +13,8 @@ const express_1 = require("express");
 const auth_middleware_1 = require("../middlewares/auth.middleware");
 const db_1 = require("../database/db");
 const router = (0, express_1.Router)();
-router.use(auth_middleware_1.authenticateJWT, (0, auth_middleware_1.requireRole)(['ADMIN']));
+// 🔥 ADMIN y OWNER pueden gestionar promociones
+router.use(auth_middleware_1.authenticateJWT, (0, auth_middleware_1.requireRole)(['ADMIN', 'OWNER']));
 router.get('/', (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
         const result = yield db_1.pool.query('SELECT * FROM promotions ORDER BY created_at DESC');
@@ -53,9 +54,7 @@ router.put('/:id', (req, res) => __awaiter(void 0, void 0, void 0, function* () 
 router.delete('/:id', (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     const promotionId = req.params.id;
     try {
-        // 🔥 Primero eliminar las aplicaciones de esta promoción (evita error de clave foránea)
         yield db_1.pool.query('DELETE FROM promotion_applications WHERE promotion_id = $1', [promotionId]);
-        // 🔥 Luego eliminar la promoción
         yield db_1.pool.query('DELETE FROM promotions WHERE id = $1', [promotionId]);
         res.json({ success: true, message: 'Promoción eliminada correctamente' });
     }

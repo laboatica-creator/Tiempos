@@ -4,7 +4,8 @@ import { pool } from '../database/db';
 
 const router = Router();
 
-router.use(authenticateJWT, requireRole(['ADMIN']));
+// 🔥 ADMIN y OWNER pueden gestionar promociones
+router.use(authenticateJWT, requireRole(['ADMIN', 'OWNER']));
 
 router.get('/', async (req: Request, res: Response) => {
   try {
@@ -51,12 +52,8 @@ router.put('/:id', async (req: Request, res: Response) => {
 router.delete('/:id', async (req: Request, res: Response) => {
   const promotionId = req.params.id;
   try {
-    // 🔥 Primero eliminar las aplicaciones de esta promoción (evita error de clave foránea)
     await pool.query('DELETE FROM promotion_applications WHERE promotion_id = $1', [promotionId]);
-    
-    // 🔥 Luego eliminar la promoción
     await pool.query('DELETE FROM promotions WHERE id = $1', [promotionId]);
-    
     res.json({ success: true, message: 'Promoción eliminada correctamente' });
   } catch (err: any) {
     console.error('Error deleting promotion:', err);
