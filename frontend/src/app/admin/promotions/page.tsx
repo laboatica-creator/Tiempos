@@ -54,7 +54,7 @@ export default function PromotionsAdminPage() {
   };
 
   return (
-    <ProtectedRoute role="ADMIN">
+    <ProtectedRoute role={['ADMIN', 'OWNER']}>
       <div className="p-6 text-white max-w-5xl mx-auto space-y-8">
         <h1 className="text-3xl font-black italic uppercase">🎁 Promociones</h1>
         <p className="text-gray-400">Bonos automáticos para nuevos usuarios</p>
