@@ -58,6 +58,12 @@ interface NumberLimit {
   draw_time?: string;
 }
 
+interface SinpeConfig {
+  number: string;
+  bank: string;
+  owner: string;
+}
+
 const LOTTERIES = [
   { value: 'TICA', label: 'TICA 🇨🇷' },
   { value: 'NICA', label: 'NICA 🇳🇮' },
@@ -85,7 +91,15 @@ export default function OwnerPanelPage() {
     whatsapp_support: ''
   });
 
+  // 🔥 NUEVO: SINPE del dueño (3 slots)
+  const [sinpeList, setSinpeList] = useState<SinpeConfig[]>([
+    { number: '', bank: '', owner: '' },
+    { number: '', bank: '', owner: '' },
+    { number: '', bank: '', owner: '' }
+  ]);
+
   const [savingSettings, setSavingSettings] = useState(false);
+  const [savingSinpe, setSavingSinpe] = useState(false);
 
   useEffect(() => {
     fetchAll();
@@ -121,6 +135,27 @@ export default function OwnerPanelPage() {
             enabled_lotteries: Array.isArray(s.enabled_lotteries) ? s.enabled_lotteries : ['TICA', 'NICA'],
             whatsapp_support: s.whatsapp_support || ''
           });
+
+          // 🔥 Cargar SINPE del dueño
+          let sinpeData: any[] = [];
+          try {
+            const raw = s.sinpe_numbers;
+            if (Array.isArray(raw)) {
+              sinpeData = raw;
+            } else if (typeof raw === 'string') {
+              const parsed = JSON.parse(raw);
+              if (Array.isArray(parsed)) sinpeData = parsed;
+            }
+          } catch (e) {
+            console.error('Error parsing sinpe_numbers:', e);
+          }
+          const list = [...sinpeData];
+          while (list.length < 3) list.push({ number: '', bank: '', owner: '' });
+          setSinpeList(list.slice(0, 3).map((x: any) => ({
+            number: String(x.number || ''),
+            bank: String(x.bank || ''),
+            owner: String(x.owner || '')
+          })));
         }
       } else if (meRes && meRes.error) {
         setError(meRes.error);
@@ -174,6 +209,34 @@ export default function OwnerPanelPage() {
       setError('Error al guardar configuración.');
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  // 🔥 Guardar SINPE del dueño
+  const updateSinpe = (index: number, field: keyof SinpeConfig, value: string) => {
+    const newList = [...sinpeList];
+    newList[index][field] = value;
+    setSinpeList(newList);
+  };
+
+  const handleSaveSinpe = async () => {
+    setSavingSinpe(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const token = sessionStorage.getItem('token');
+      const cleaned = sinpeList.filter(s => s.number && s.number.trim() !== '');
+      const res = await api.put('/owner/me/settings', { sinpe_numbers: cleaned }, token);
+      if (res && res.error) {
+        setError(res.error);
+      } else {
+        setSuccess('Números SINPE guardados correctamente.');
+        await fetchAll();
+      }
+    } catch (err) {
+      setError('Error al guardar SINPE.');
+    } finally {
+      setSavingSinpe(false);
     }
   };
 
@@ -365,6 +428,65 @@ export default function OwnerPanelPage() {
             </button>
           </div>
         </form>
+      </section>
+
+      {/* 🔥 NUEVA SECCIÓN: Números SINPE del dueño */}
+      <section className="bg-white/5 border border-white/5 rounded-3xl p-6 space-y-4">
+        <div>
+          <h2 className="text-white font-black uppercase text-xs tracking-widest">Números SINPE (Máx. 3)</h2>
+          <p className="text-gray-500 text-[10px] font-bold uppercase tracking-widest mt-1">
+            Estos son los números que verán TUS jugadores al recargar
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4">
+          {sinpeList.map((s, i) => (
+            <div key={i} className="p-4 bg-black/20 border border-white/10 rounded-2xl">
+              <h3 className="text-[10px] font-black text-gray-500 uppercase tracking-widest mb-3">Opción #{i + 1}</h3>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className="text-[9px] font-black text-gray-500 uppercase">Número</label>
+                  <input
+                    type="text"
+                    value={s.number}
+                    onChange={(e) => updateSinpe(i, 'number', e.target.value)}
+                    placeholder="Ej: 88887777"
+                    className="w-full bg-black/30 border border-white/10 rounded-lg px-3 py-2 text-white text-sm mt-1"
+                  />
+                </div>
+                <div>
+                  <label className="text-[9px] font-black text-gray-500 uppercase">Banco</label>
+                  <input
+                    type="text"
+                    value={s.bank}
+                    onChange={(e) => updateSinpe(i, 'bank', e.target.value)}
+                    placeholder="BN, BAC, BCR"
+                    className="w-full bg-black/30 border border-white/10 rounded-lg px-3 py-2 text-white text-sm mt-1"
+                  />
+                </div>
+                <div>
+                  <label className="text-[9px] font-black text-gray-500 uppercase">A nombre de</label>
+                  <input
+                    type="text"
+                    value={s.owner}
+                    onChange={(e) => updateSinpe(i, 'owner', e.target.value)}
+                    placeholder="Nombre completo"
+                    className="w-full bg-black/30 border border-white/10 rounded-lg px-3 py-2 text-white text-sm mt-1"
+                  />
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={handleSaveSinpe}
+          disabled={savingSinpe}
+          className="w-full py-4 rounded-2xl font-black text-sm uppercase bg-gradient-to-r from-blue-600 to-blue-400 text-white hover:brightness-110 transition-all disabled:opacity-50"
+        >
+          {savingSinpe ? 'Guardando...' : 'Guardar Números SINPE'}
+        </button>
       </section>
 
       {/* Facturas */}
