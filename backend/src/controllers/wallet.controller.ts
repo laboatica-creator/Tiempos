@@ -36,7 +36,6 @@ export const createSinpeRecharge = async (req: AuthRequest, res: Response) => {
         
         if (!reference_number) return res.status(400).json({ error: 'Referencia requerida' });
         
-        // Verificar si ya existe una solicitud con esta referencia
         const existing = await pool.query(
             `SELECT id, status FROM sinpe_deposits WHERE reference_number = $1`,
             [reference_number]
@@ -53,7 +52,6 @@ export const createSinpeRecharge = async (req: AuthRequest, res: Response) => {
             }
         }
 
-        // 🔥 Multi-tenant: obtener owner_id del usuario que recarga
         const userRes = await pool.query(`SELECT owner_id FROM users WHERE id = $1`, [userId]);
         const ownerId = userRes.rows.length > 0 ? userRes.rows[0].owner_id : null;
         
@@ -93,7 +91,6 @@ export const requestWithdrawal = async (req: AuthRequest, res: Response) => {
     try {
         await client.query('BEGIN');
 
-        // 🔥 Multi-tenant: obtener owner_id del usuario
         const userRes = await client.query(`SELECT owner_id FROM users WHERE id = $1`, [userId]);
         const ownerId = userRes.rows.length > 0 ? userRes.rows[0].owner_id : null;
 
@@ -149,21 +146,70 @@ export const getPaymentMethods = async (req: AuthRequest, res: Response) => {
     }
 };
 
+// 🔥 FIX: Devuelve SINPE del dueño del jugador (si hay token) o globales (si no hay token / no tiene dueño)
 export const getPublicSinpeNumbers = async (req: AuthRequest, res: Response) => {
     try {
-        const result = await pool.query(
-            `SELECT value FROM system_settings WHERE key = 'sinpe_numbers'`
-        );
-        let list: any[] = [];
-        if (result.rows.length > 0) {
-            const raw = result.rows[0].value;
+        // 1. Leer token opcionalmente
+        let ownerId: string | null = null;
+        const authHeader = req.headers.authorization;
+        if (authHeader && authHeader.startsWith('Bearer ')) {
             try {
-                const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-                if (Array.isArray(parsed)) list = parsed;
+                const jwt = require('jsonwebtoken');
+                const JWT_SECRET = process.env.JWT_SECRET || 'supersecretjwtkey_tiempos_prod_2026';
+                const decoded: any = jwt.verify(authHeader.split(' ')[1], JWT_SECRET);
+                if (decoded && typeof decoded.owner_id !== 'undefined') {
+                    ownerId = decoded.owner_id || null;
+                } else if (decoded && decoded.id) {
+                    const uRes = await pool.query(`SELECT owner_id, role, is_master FROM users WHERE id = $1`, [decoded.id]);
+                    if (uRes.rows.length > 0) {
+                        const u = uRes.rows[0];
+                        if (u.role === 'ADMIN' && u.is_master) {
+                            ownerId = null;
+                        } else {
+                            ownerId = u.owner_id || null;
+                        }
+                    }
+                }
             } catch (e) {
-                console.error('Error parsing sinpe_numbers:', e);
+                ownerId = null;
             }
         }
+
+        let list: any[] = [];
+
+        // 2. Si hay ownerId → leer owner_settings.sinpe_numbers
+        if (ownerId) {
+            const ownerRes = await pool.query(
+                `SELECT sinpe_numbers FROM owner_settings WHERE owner_id = $1`,
+                [ownerId]
+            );
+            if (ownerRes.rows.length > 0 && ownerRes.rows[0].sinpe_numbers) {
+                const raw = ownerRes.rows[0].sinpe_numbers;
+                try {
+                    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+                    if (Array.isArray(parsed)) list = parsed;
+                } catch (e) {
+                    console.error('Error parsing owner sinpe_numbers:', e);
+                }
+            }
+        }
+
+        // 3. Fallback: si no hay dueño o no tiene SINPE configurados → globales
+        if (list.length === 0) {
+            const globalRes = await pool.query(
+                `SELECT value FROM system_settings WHERE key = 'sinpe_numbers'`
+            );
+            if (globalRes.rows.length > 0) {
+                const raw = globalRes.rows[0].value;
+                try {
+                    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+                    if (Array.isArray(parsed)) list = parsed;
+                } catch (e) {
+                    console.error('Error parsing global sinpe_numbers:', e);
+                }
+            }
+        }
+
         const sinpeNumbers = list
             .filter((s: any) => s && s.number && String(s.number).trim() !== '')
             .map((s: any) => ({
@@ -171,6 +217,7 @@ export const getPublicSinpeNumbers = async (req: AuthRequest, res: Response) => 
                 bank: String(s.bank || '').trim(),
                 owner: String(s.owner || '').trim()
             }));
+
         res.json({ sinpe_numbers: sinpeNumbers });
     } catch (error) {
         console.error('Error fetching public sinpe numbers:', error);
@@ -193,7 +240,6 @@ export const addPaymentMethod = async (req: AuthRequest, res: Response) => {
             return res.status(400).json({ error: 'Este método de pago ya está registrado' });
         }
 
-        // 🔥 Multi-tenant: obtener owner_id del usuario
         const userRes = await pool.query(`SELECT owner_id FROM users WHERE id = $1`, [userId]);
         const ownerId = userRes.rows.length > 0 ? userRes.rows[0].owner_id : null;
         
@@ -308,7 +354,7 @@ export const getPendingRecharges = async (req: AuthRequest, res: Response) => {
     try {
         const role = req.user?.role;
         const userId = req.user?.id;
-        const ownerId = req.ownerId || null; // 🔥 Multi-tenant
+        const ownerId = req.ownerId || null;
         let query = `
             SELECT sd.*, u.full_name as user_name, u.phone_number, u.email 
             FROM sinpe_deposits sd 
@@ -320,7 +366,6 @@ export const getPendingRecharges = async (req: AuthRequest, res: Response) => {
             query += ` AND u.franchise_id = $1`;
             params.push(userId);
         } else {
-            // 🔥 Multi-tenant: si ownerId es null (superadmin) ve todo, si no, filtra
             params.push(ownerId);
             query += ` AND ($${params.length}::uuid IS NULL OR sd.owner_id = $${params.length})`;
         }
@@ -343,7 +388,6 @@ export const adjustWalletBalance = async (req: AuthRequest, res: Response) => {
         if (walletRes.rows.length === 0) throw new Error('Wallet not found');
         const walletId = walletRes.rows[0].id;
 
-        // 🔥 Multi-tenant: obtener owner_id del usuario afectado
         const userRes = await client.query(`SELECT owner_id FROM users WHERE id = $1`, [userId]);
         const ownerId = userRes.rows.length > 0 ? userRes.rows[0].owner_id : null;
 
@@ -371,7 +415,7 @@ export const adjustWalletBalance = async (req: AuthRequest, res: Response) => {
 
 export const getPendingWithdrawals = async (req: AuthRequest, res: Response) => {
     try {
-        const ownerId = req.ownerId || null; // 🔥 Multi-tenant
+        const ownerId = req.ownerId || null;
         const result = await pool.query(
             `SELECT wr.*, u.full_name, u.phone_number, u.email 
              FROM withdrawal_requests wr 

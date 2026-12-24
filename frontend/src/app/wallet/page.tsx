@@ -74,10 +74,15 @@ export default function WalletPage() {
         }
     };
 
-    // 🔥 Carga los números SINPE configurados por el admin (endpoint público)
+    // 🔥 FIX: envía el token para que el backend devuelva los SINPE del dueño del jugador
     const fetchSinpeNumbers = async () => {
         try {
-            const res = await fetch('https://tiempos-backend.onrender.com/api/user/payment-methods/public');
+            const token = sessionStorage.getItem('token');
+            const headers: HeadersInit = {};
+            if (token) {
+                headers['Authorization'] = `Bearer ${token}`;
+            }
+            const res = await fetch('https://tiempos-backend.onrender.com/api/user/payment-methods/public', { headers });
             const data = await res.json();
             if (data && Array.isArray(data.sinpe_numbers)) {
                 setSinpeNumbers(data.sinpe_numbers);
@@ -105,7 +110,6 @@ export default function WalletPage() {
         
         if (startDate && endDate) {
             filtered = filtered.filter(tx => {
-                // 🔥 FIX: usar fecha en zona Costa Rica (antes usaba split('T')[0] que es UTC)
                 const txDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Costa_Rica' }).format(new Date(tx.created_at));
                 return txDate >= startDate && txDate <= endDate;
             });

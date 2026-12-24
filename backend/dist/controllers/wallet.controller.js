@@ -33,7 +33,6 @@ const createSinpeRecharge = (req, res) => __awaiter(void 0, void 0, void 0, func
         const { amount, reference_number, bank_name, telefono_emisor, telefono_receptor, nombre_emisor, nombre_receptor, concepto, banco_detectado, third_party_alert, ocr_texto_completo } = req.body;
         if (!reference_number)
             return res.status(400).json({ error: 'Referencia requerida' });
-        // Verificar si ya existe una solicitud con esta referencia
         const existing = yield db_1.pool.query(`SELECT id, status FROM sinpe_deposits WHERE reference_number = $1`, [reference_number]);
         if (existing.rows.length > 0) {
             const estado = existing.rows[0].status;
@@ -47,7 +46,6 @@ const createSinpeRecharge = (req, res) => __awaiter(void 0, void 0, void 0, func
                 return res.status(400).json({ error: '⚠️ Esta referencia fue RECHAZADA anteriormente. Contacte al administrador.' });
             }
         }
-        // 🔥 Multi-tenant: obtener owner_id del usuario que recarga
         const userRes = yield db_1.pool.query(`SELECT owner_id FROM users WHERE id = $1`, [userId]);
         const ownerId = userRes.rows.length > 0 ? userRes.rows[0].owner_id : null;
         yield db_1.pool.query(`INSERT INTO sinpe_deposits (
@@ -84,7 +82,6 @@ const requestWithdrawal = (req, res) => __awaiter(void 0, void 0, void 0, functi
     const client = yield db_1.pool.connect();
     try {
         yield client.query('BEGIN');
-        // 🔥 Multi-tenant: obtener owner_id del usuario
         const userRes = yield client.query(`SELECT owner_id FROM users WHERE id = $1`, [userId]);
         const ownerId = userRes.rows.length > 0 ? userRes.rows[0].owner_id : null;
         const walletRes = yield client.query('SELECT id, balance FROM wallets WHERE user_id = $1 FOR UPDATE', [userId]);
@@ -129,19 +126,66 @@ const getPaymentMethods = (req, res) => __awaiter(void 0, void 0, void 0, functi
     }
 });
 exports.getPaymentMethods = getPaymentMethods;
+// 🔥 FIX: Devuelve SINPE del dueño del jugador (si hay token) o globales (si no hay token / no tiene dueño)
 const getPublicSinpeNumbers = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
-        const result = yield db_1.pool.query(`SELECT value FROM system_settings WHERE key = 'sinpe_numbers'`);
-        let list = [];
-        if (result.rows.length > 0) {
-            const raw = result.rows[0].value;
+        // 1. Leer token opcionalmente
+        let ownerId = null;
+        const authHeader = req.headers.authorization;
+        if (authHeader && authHeader.startsWith('Bearer ')) {
             try {
-                const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-                if (Array.isArray(parsed))
-                    list = parsed;
+                const jwt = require('jsonwebtoken');
+                const JWT_SECRET = process.env.JWT_SECRET || 'supersecretjwtkey_tiempos_prod_2026';
+                const decoded = jwt.verify(authHeader.split(' ')[1], JWT_SECRET);
+                if (decoded && typeof decoded.owner_id !== 'undefined') {
+                    ownerId = decoded.owner_id || null;
+                }
+                else if (decoded && decoded.id) {
+                    const uRes = yield db_1.pool.query(`SELECT owner_id, role, is_master FROM users WHERE id = $1`, [decoded.id]);
+                    if (uRes.rows.length > 0) {
+                        const u = uRes.rows[0];
+                        if (u.role === 'ADMIN' && u.is_master) {
+                            ownerId = null;
+                        }
+                        else {
+                            ownerId = u.owner_id || null;
+                        }
+                    }
+                }
             }
             catch (e) {
-                console.error('Error parsing sinpe_numbers:', e);
+                ownerId = null;
+            }
+        }
+        let list = [];
+        // 2. Si hay ownerId → leer owner_settings.sinpe_numbers
+        if (ownerId) {
+            const ownerRes = yield db_1.pool.query(`SELECT sinpe_numbers FROM owner_settings WHERE owner_id = $1`, [ownerId]);
+            if (ownerRes.rows.length > 0 && ownerRes.rows[0].sinpe_numbers) {
+                const raw = ownerRes.rows[0].sinpe_numbers;
+                try {
+                    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+                    if (Array.isArray(parsed))
+                        list = parsed;
+                }
+                catch (e) {
+                    console.error('Error parsing owner sinpe_numbers:', e);
+                }
+            }
+        }
+        // 3. Fallback: si no hay dueño o no tiene SINPE configurados → globales
+        if (list.length === 0) {
+            const globalRes = yield db_1.pool.query(`SELECT value FROM system_settings WHERE key = 'sinpe_numbers'`);
+            if (globalRes.rows.length > 0) {
+                const raw = globalRes.rows[0].value;
+                try {
+                    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+                    if (Array.isArray(parsed))
+                        list = parsed;
+                }
+                catch (e) {
+                    console.error('Error parsing global sinpe_numbers:', e);
+                }
             }
         }
         const sinpeNumbers = list
@@ -169,7 +213,6 @@ const addPaymentMethod = (req, res) => __awaiter(void 0, void 0, void 0, functio
         if (existing.rows.length > 0) {
             return res.status(400).json({ error: 'Este método de pago ya está registrado' });
         }
-        // 🔥 Multi-tenant: obtener owner_id del usuario
         const userRes = yield db_1.pool.query(`SELECT owner_id FROM users WHERE id = $1`, [userId]);
         const ownerId = userRes.rows.length > 0 ? userRes.rows[0].owner_id : null;
         yield db_1.pool.query(`INSERT INTO payment_methods (user_id, type, bank_name, phone_number, account_number, owner_id) 
@@ -274,7 +317,7 @@ const getPendingRecharges = (req, res) => __awaiter(void 0, void 0, void 0, func
     try {
         const role = (_a = req.user) === null || _a === void 0 ? void 0 : _a.role;
         const userId = (_b = req.user) === null || _b === void 0 ? void 0 : _b.id;
-        const ownerId = req.ownerId || null; // 🔥 Multi-tenant
+        const ownerId = req.ownerId || null;
         let query = `
             SELECT sd.*, u.full_name as user_name, u.phone_number, u.email 
             FROM sinpe_deposits sd 
@@ -287,7 +330,6 @@ const getPendingRecharges = (req, res) => __awaiter(void 0, void 0, void 0, func
             params.push(userId);
         }
         else {
-            // 🔥 Multi-tenant: si ownerId es null (superadmin) ve todo, si no, filtra
             params.push(ownerId);
             query += ` AND ($${params.length}::uuid IS NULL OR sd.owner_id = $${params.length})`;
         }
@@ -311,7 +353,6 @@ const adjustWalletBalance = (req, res) => __awaiter(void 0, void 0, void 0, func
         if (walletRes.rows.length === 0)
             throw new Error('Wallet not found');
         const walletId = walletRes.rows[0].id;
-        // 🔥 Multi-tenant: obtener owner_id del usuario afectado
         const userRes = yield client.query(`SELECT owner_id FROM users WHERE id = $1`, [userId]);
         const ownerId = userRes.rows.length > 0 ? userRes.rows[0].owner_id : null;
         yield client.query(`UPDATE wallets SET ${balanceField} = ${balanceField} + $1, updated_at = NOW() WHERE id = $2`, [type === 'CREDIT' ? amount : -amount, walletId]);
@@ -332,7 +373,7 @@ const adjustWalletBalance = (req, res) => __awaiter(void 0, void 0, void 0, func
 exports.adjustWalletBalance = adjustWalletBalance;
 const getPendingWithdrawals = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
     try {
-        const ownerId = req.ownerId || null; // 🔥 Multi-tenant
+        const ownerId = req.ownerId || null;
         const result = yield db_1.pool.query(`SELECT wr.*, u.full_name, u.phone_number, u.email 
              FROM withdrawal_requests wr 
              JOIN users u ON wr.user_id = u.id 
