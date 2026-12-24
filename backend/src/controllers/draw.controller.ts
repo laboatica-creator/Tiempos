@@ -78,8 +78,6 @@ export const getDraws = async (req: AuthRequest, res: Response) => {
         `;
         const params: any[] = [];
 
-        // 🔥 Separación total: si req.ownerId existe (OWNER o jugador bajo dueño), solo ve sorteos de su owner.
-        // Superadmin (req.ownerId === null) ve todo.
         if (req.ownerId) {
             params.push(req.ownerId);
             query += ` AND d.owner_id = $${params.length}`;
@@ -130,8 +128,6 @@ export const setWinningNumber = async (req: AuthRequest, res: Response) => {
         if (drawRes.rows.length === 0) throw new Error('Sorteo no encontrado.');
         const draw = drawRes.rows[0];
 
-        // 🔥 Separación total: solo bloquear a OWNER/jugador si el sorteo pertenece a OTRO owner.
-        // Superadmin (ownerId null) no se bloquea.
         if (req.ownerId && draw.owner_id && draw.owner_id !== req.ownerId) {
             await client.query('ROLLBACK');
             return res.status(403).json({ error: 'No tienes permisos sobre este sorteo.' });
@@ -155,7 +151,7 @@ export const setWinningNumber = async (req: AuthRequest, res: Response) => {
         
         if (necesitaPassword) {
             const adminCheck = await client.query(
-                `SELECT password_hash FROM users WHERE id = $1 AND role = ANY($2::text[])`,
+                `SELECT password_hash FROM users WHERE id = $1 AND role::text = ANY($2::text[])`,
                 [userId, ['ADMIN', 'OWNER']]
             );
             
@@ -405,7 +401,7 @@ export const cancelDraw = async (req: AuthRequest, res: Response) => {
         }
 
         const adminCheck = await client.query(
-            `SELECT password_hash FROM users WHERE id = $1 AND role = ANY($2::text[])`,
+            `SELECT password_hash FROM users WHERE id = $1 AND role::text = ANY($2::text[])`,
             [userId, ['ADMIN', 'OWNER']]
         );
         if (adminCheck.rows.length === 0) {
@@ -476,7 +472,7 @@ export const deleteDraw = async (req: AuthRequest, res: Response) => {
         }
 
         const adminCheck = await client.query(
-            `SELECT password_hash FROM users WHERE id = $1 AND role = ANY($2::text[])`,
+            `SELECT password_hash FROM users WHERE id = $1 AND role::text = ANY($2::text[])`,
             [userId, ['ADMIN', 'OWNER']]
         );
         if (adminCheck.rows.length === 0) {

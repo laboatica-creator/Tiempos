@@ -82,8 +82,6 @@ const getDraws = (req, res) => __awaiter(void 0, void 0, void 0, function* () {
             WHERE 1=1
         `;
         const params = [];
-        // 🔥 Separación total: si req.ownerId existe (OWNER o jugador bajo dueño), solo ve sorteos de su owner.
-        // Superadmin (req.ownerId === null) ve todo.
         if (req.ownerId) {
             params.push(req.ownerId);
             query += ` AND d.owner_id = $${params.length}`;
@@ -126,8 +124,6 @@ const setWinningNumber = (req, res) => __awaiter(void 0, void 0, void 0, functio
         if (drawRes.rows.length === 0)
             throw new Error('Sorteo no encontrado.');
         const draw = drawRes.rows[0];
-        // 🔥 Separación total: solo bloquear a OWNER/jugador si el sorteo pertenece a OTRO owner.
-        // Superadmin (ownerId null) no se bloquea.
         if (req.ownerId && draw.owner_id && draw.owner_id !== req.ownerId) {
             yield client.query('ROLLBACK');
             return res.status(403).json({ error: 'No tienes permisos sobre este sorteo.' });
@@ -145,7 +141,7 @@ const setWinningNumber = (req, res) => __awaiter(void 0, void 0, void 0, functio
         const fueraDeTiempo = ahora > horaGracia;
         const necesitaPassword = (draw.winning_number !== null && is_correction === true) || fueraDeTiempo;
         if (necesitaPassword) {
-            const adminCheck = yield client.query(`SELECT password_hash FROM users WHERE id = $1 AND role = ANY($2::text[])`, [userId, ['ADMIN', 'OWNER']]);
+            const adminCheck = yield client.query(`SELECT password_hash FROM users WHERE id = $1 AND role::text = ANY($2::text[])`, [userId, ['ADMIN', 'OWNER']]);
             if (adminCheck.rows.length === 0) {
                 yield client.query('ROLLBACK');
                 return res.status(403).json({ error: 'No autorizado.' });
@@ -305,7 +301,7 @@ const cancelDraw = (req, res) => __awaiter(void 0, void 0, void 0, function* () 
         if (!admin_password || typeof admin_password !== 'string') {
             return res.status(400).json({ error: 'Se requiere la contraseña.' });
         }
-        const adminCheck = yield client.query(`SELECT password_hash FROM users WHERE id = $1 AND role = ANY($2::text[])`, [userId, ['ADMIN', 'OWNER']]);
+        const adminCheck = yield client.query(`SELECT password_hash FROM users WHERE id = $1 AND role::text = ANY($2::text[])`, [userId, ['ADMIN', 'OWNER']]);
         if (adminCheck.rows.length === 0) {
             return res.status(403).json({ error: 'No autorizado.' });
         }
@@ -360,7 +356,7 @@ const deleteDraw = (req, res) => __awaiter(void 0, void 0, void 0, function* () 
         if (!admin_password || typeof admin_password !== 'string') {
             return res.status(400).json({ error: 'Se requiere la contraseña.' });
         }
-        const adminCheck = yield client.query(`SELECT password_hash FROM users WHERE id = $1 AND role = ANY($2::text[])`, [userId, ['ADMIN', 'OWNER']]);
+        const adminCheck = yield client.query(`SELECT password_hash FROM users WHERE id = $1 AND role::text = ANY($2::text[])`, [userId, ['ADMIN', 'OWNER']]);
         if (adminCheck.rows.length === 0) {
             return res.status(403).json({ error: 'No autorizado.' });
         }
