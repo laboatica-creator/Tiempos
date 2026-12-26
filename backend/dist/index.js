@@ -14,7 +14,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.redisClient = exports.pool = void 0;
 const dotenv_1 = __importDefault(require("dotenv"));
-dotenv_1.default.config(); // 🔥 CRÍTICO: debe ser lo primero antes de cualquier otro import
+dotenv_1.default.config();
 const announcement_route_1 = __importDefault(require("./routes/announcement.route"));
 const promotion_route_1 = __importDefault(require("./routes/promotion.route"));
 const seller_route_1 = __importDefault(require("./routes/seller.route"));
@@ -25,6 +25,7 @@ const http_1 = require("http");
 const socket_io_1 = require("socket.io");
 const cron_service_1 = require("./services/cron.service");
 const billing_service_1 = require("./services/billing.service");
+const rateLimit_middleware_1 = require("./middlewares/rateLimit.middleware");
 process.env.TZ = 'America/Costa_Rica';
 console.log('🔧 [1] Dotenv configurado');
 const app = (0, express_1.default)();
@@ -60,7 +61,9 @@ app.use((0, cors_1.default)({
 }));
 app.use(express_1.default.json({ limit: '50mb' }));
 app.use(express_1.default.urlencoded({ extended: true, limit: '50mb' }));
-console.log('🔧 [6] Middleware configurado');
+// 🔥 Rate limiting global
+app.use(rateLimit_middleware_1.globalLimiter);
+console.log('🔧 [6] Middleware configurado (con rate limiting)');
 app.get('/', (req, res) => {
     res.json({
         message: 'Welcome to Tiempos Pro API',
@@ -96,7 +99,6 @@ app.use('/api/announcements', announcement_route_1.default);
 app.use('/api/admin/promotions', promotion_route_1.default);
 app.use('/api/seller', seller_route_1.default);
 app.use('/api/owner', owner_route_1.default);
-// 🔥 LOG DE VERIFICACIÓN DE RUTAS
 console.log('✅ [RUTAS REGISTRADAS]');
 console.log('   - /api/auth');
 console.log('   - /api/wallet');
@@ -132,7 +134,6 @@ app.get('/health', (req, res) => __awaiter(void 0, void 0, void 0, function* () 
         res.status(500).json({ error: 'System unhealthy' });
     }
 }));
-// 🔥 ENDPOINT PARA OBTENER LA HORA EXACTA DE COSTA RICA
 app.get('/api/time', (req, res) => {
     const now = new Date();
     const timeZone = 'America/Costa_Rica';

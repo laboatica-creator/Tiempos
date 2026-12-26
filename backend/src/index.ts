@@ -1,5 +1,5 @@
 import dotenv from 'dotenv';
-dotenv.config(); // 🔥 CRÍTICO: debe ser lo primero antes de cualquier otro import
+dotenv.config();
 
 import announcementRoutes from './routes/announcement.route';
 import promotionRoutes from './routes/promotion.route';
@@ -11,6 +11,7 @@ import { createServer } from 'http';
 import { Server } from 'socket.io';
 import { setupCronJobs } from './services/cron.service';
 import { setupBillingCron } from './services/billing.service';
+import { globalLimiter } from './middlewares/rateLimit.middleware';
 
 process.env.TZ = 'America/Costa_Rica';
 
@@ -54,7 +55,11 @@ app.use(cors({
 }));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
-console.log('🔧 [6] Middleware configurado');
+
+// 🔥 Rate limiting global
+app.use(globalLimiter);
+
+console.log('🔧 [6] Middleware configurado (con rate limiting)');
 
 app.get('/', (req: Request, res: Response) => {
   res.json({
@@ -95,7 +100,6 @@ app.use('/api/admin/promotions', promotionRoutes);
 app.use('/api/seller', sellerRoutes);
 app.use('/api/owner', ownerRoutes);
 
-// 🔥 LOG DE VERIFICACIÓN DE RUTAS
 console.log('✅ [RUTAS REGISTRADAS]');
 console.log('   - /api/auth');
 console.log('   - /api/wallet');
@@ -134,7 +138,6 @@ app.get('/health', async (req: Request, res: Response) => {
   }
 });
 
-// 🔥 ENDPOINT PARA OBTENER LA HORA EXACTA DE COSTA RICA
 app.get('/api/time', (req: Request, res: Response) => {
     const now = new Date();
     const timeZone = 'America/Costa_Rica';

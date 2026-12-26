@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { placeBet, getNumberExposure, getUserBets, cancelBet, getDrawSoldNumbers } from '../controllers/bet.controller';
 import { authenticateJWT } from '../middlewares/auth.middleware';
+import { betLimiter } from '../middlewares/rateLimit.middleware';
 
 const router = Router();
 
@@ -8,7 +9,7 @@ const router = Router();
 router.get('/', authenticateJWT, getUserBets);
 
 // Place a bet ticket (multiple numbers at once)
-router.post('/place', authenticateJWT, placeBet);
+router.post('/place', authenticateJWT, betLimiter, placeBet);
 
 // Get real-time heat-map exposure for a specific draw
 router.get('/exposure/:draw_id', authenticateJWT, getNumberExposure);
