@@ -29,6 +29,8 @@ const rateLimit_middleware_1 = require("./middlewares/rateLimit.middleware");
 process.env.TZ = 'America/Costa_Rica';
 console.log('🔧 [1] Dotenv configurado');
 const app = (0, express_1.default)();
+// 🔥 CRÍTICO para rate limiting en Render (detrás de proxy)
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 4000;
 console.log(`🔧 [2] Puerto configurado: ${PORT}`);
 console.log('🔧 [3] Creando servidor HTTP...');
@@ -72,7 +74,6 @@ app.get('/', (req, res) => {
     });
 });
 console.log('🔧 [7] Cargando rutas...');
-// 🔥 IMPORTAR TODAS LAS RUTAS
 const auth_route_1 = __importDefault(require("./routes/auth.route"));
 const wallet_route_1 = __importDefault(require("./routes/wallet.route"));
 const bet_route_1 = __importDefault(require("./routes/bet.route"));
@@ -84,7 +85,6 @@ const user_route_1 = __importDefault(require("./routes/user.route"));
 const payment_route_1 = __importDefault(require("./routes/payment.route"));
 const webhook_route_1 = __importDefault(require("./routes/webhook.route"));
 const owner_route_1 = __importDefault(require("./routes/owner.route"));
-// 🔥 REGISTRAR RUTAS
 app.use('/api/webhook', webhook_route_1.default);
 app.use('/api/payment-methods', payment_route_1.default);
 app.use('/api/auth', auth_route_1.default);
@@ -115,7 +115,6 @@ console.log('   - /api/seller');
 console.log('   - /api/webhook');
 console.log('   - /api/owner');
 console.log('🔧 [8] Rutas cargadas');
-// PostgreSQL
 console.log('🔧 [9] Configurando PostgreSQL...');
 const db_1 = require("./database/db");
 Object.defineProperty(exports, "pool", { enumerable: true, get: function () { return db_1.pool; } });

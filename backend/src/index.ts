@@ -19,6 +19,9 @@ console.log('🔧 [1] Dotenv configurado');
 
 const app: Express = express();
 
+// 🔥 CRÍTICO para rate limiting en Render (detrás de proxy)
+app.set('trust proxy', 1);
+
 const PORT = process.env.PORT || 4000;
 console.log(`🔧 [2] Puerto configurado: ${PORT}`);
 
@@ -71,7 +74,6 @@ app.get('/', (req: Request, res: Response) => {
 
 console.log('🔧 [7] Cargando rutas...');
 
-// 🔥 IMPORTAR TODAS LAS RUTAS
 import authRoutes from './routes/auth.route';
 import walletRoutes from './routes/wallet.route';
 import betRoutes from './routes/bet.route';
@@ -84,7 +86,6 @@ import paymentRoutes from './routes/payment.route';
 import webhookRoutes from './routes/webhook.route';
 import ownerRoutes from './routes/owner.route';
 
-// 🔥 REGISTRAR RUTAS
 app.use('/api/webhook', webhookRoutes);
 app.use('/api/payment-methods', paymentRoutes);
 app.use('/api/auth', authRoutes);
@@ -117,7 +118,6 @@ console.log('   - /api/webhook');
 console.log('   - /api/owner');
 console.log('🔧 [8] Rutas cargadas');
 
-// PostgreSQL
 console.log('🔧 [9] Configurando PostgreSQL...');
 import { pool } from './database/db';
 export { pool };
